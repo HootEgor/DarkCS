@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"log/slog"
 	"net/http"
 	"path"
@@ -56,9 +55,9 @@ func NewUserBot(botName, apiKey string, log *slog.Logger) (*UserBot, error) {
 		botUsername: botName,
 	}
 
-	api, err := tgbotapi.NewBot(apiKey, nil)
+	api, err := newTelegramAPI(apiKey)
 	if err != nil {
-		return nil, fmt.Errorf("creating api instance: %v", err)
+		return nil, err
 	}
 	bot.api = api
 
@@ -82,14 +81,8 @@ func (b *UserBot) GetAPI() *tgbotapi.Bot {
 
 // Start begins polling for updates and handling them.
 func (b *UserBot) Start() error {
-	dispatcher := ext.NewDispatcher(&ext.DispatcherOpts{
-		Error: func(bot *tgbotapi.Bot, ctx *ext.Context, err error) ext.DispatcherAction {
-			log.Println("an error occurred while handling update:", err.Error())
-			return ext.DispatcherActionNoop
-		},
-		MaxRoutines: ext.DefaultMaxRoutines,
-	})
-	updater := ext.NewUpdater(dispatcher, nil)
+	dispatcher := newDispatcher(b.log)
+	updater := newUpdater(dispatcher, b.log)
 	b.updater.Store(updater)
 
 	// Group handlers go first so group traffic never reaches the private-chat handlers below.

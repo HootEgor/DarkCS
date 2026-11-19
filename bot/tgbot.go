@@ -7,7 +7,6 @@ import (
 	"github.com/PaulSonOfLars/gotgbot/v2/ext"
 	"github.com/PaulSonOfLars/gotgbot/v2/ext/handlers"
 	"github.com/PaulSonOfLars/gotgbot/v2/ext/handlers/filters/message"
-	"log"
 	"log/slog"
 	"strings"
 	"sync"
@@ -48,9 +47,9 @@ func NewTgBot(botName, apiKey string, adminIds []int64, log *slog.Logger) (*TgBo
 		adminLevels: adminLevels,
 	}
 
-	api, err := tgbotapi.NewBot(apiKey, nil)
+	api, err := newTelegramAPI(apiKey)
 	if err != nil {
-		return nil, fmt.Errorf("creating api instance: %v", err)
+		return nil, err
 	}
 	tgBot.api = api
 
@@ -59,15 +58,8 @@ func NewTgBot(botName, apiKey string, adminIds []int64, log *slog.Logger) (*TgBo
 
 func (t *TgBot) Start() error {
 
-	dispatcher := ext.NewDispatcher(&ext.DispatcherOpts{
-		// If an error is returned by a handler, log it and continue going.
-		Error: func(b *tgbotapi.Bot, ctx *ext.Context, err error) ext.DispatcherAction {
-			log.Println("an error occurred while handling update:", err.Error())
-			return ext.DispatcherActionNoop
-		},
-		MaxRoutines: ext.DefaultMaxRoutines,
-	})
-	updater := ext.NewUpdater(dispatcher, nil)
+	dispatcher := newDispatcher(t.log)
+	updater := newUpdater(dispatcher, t.log)
 
 	dispatcher.AddHandler(handlers.NewCommand("level", t.level))
 	dispatcher.AddHandler(handlers.NewCommand("gdrive_auth", t.handleGDriveAuth))
@@ -91,7 +83,7 @@ func (t *TgBot) Start() error {
 		},
 	})
 	if err != nil {
-		panic("failed to start polling: " + err.Error())
+		panic("failed to start polling: " + sl.Redact(err.Error()))
 	}
 
 	// Idle, to keep updates coming in, and avoid bot stopping.
