@@ -56,11 +56,13 @@ func TestPollErrorHandlerReset(t *testing.T) {
 		name       string
 		gaps       []time.Duration // gap before each error after the first
 		wantResets []int           // 1-based error numbers that trigger a reset
+		wantLogs   int             // reset log lines, at most one per minute
 	}{
 		{name: "two errors do not reset", gaps: []time.Duration{11 * time.Second}},
-		{name: "third consecutive error resets", gaps: []time.Duration{11 * time.Second, 11 * time.Second}, wantResets: []int{3}},
-		{name: "streak restarts after reset", gaps: repeat(11*time.Second, 6), wantResets: []int{3, 6}},
-		{name: "long gap restarts streak", gaps: []time.Duration{11 * time.Second, 31 * time.Second, 11 * time.Second, 11 * time.Second}, wantResets: []int{5}},
+		{name: "third consecutive error resets", gaps: []time.Duration{11 * time.Second, 11 * time.Second}, wantResets: []int{3}, wantLogs: 1},
+		{name: "streak restarts after reset", gaps: repeat(11*time.Second, 6), wantResets: []int{3, 6}, wantLogs: 1},
+		{name: "reset log is limited to once per minute", gaps: repeat(11*time.Second, 11), wantResets: []int{3, 6, 9, 12}, wantLogs: 2},
+		{name: "long gap restarts streak", gaps: []time.Duration{11 * time.Second, 31 * time.Second, 11 * time.Second, 11 * time.Second}, wantResets: []int{5}, wantLogs: 1},
 		{name: "gap of exactly 30s restarts streak", gaps: []time.Duration{streakGap, streakGap}},
 	}
 
@@ -85,8 +87,8 @@ func TestPollErrorHandlerReset(t *testing.T) {
 			if fmt.Sprint(resets) != fmt.Sprint(tt.wantResets) {
 				t.Errorf("resets on errors %v, want %v", resets, tt.wantResets)
 			}
-			if got := strings.Count(buf.String(), "reset telegram connections"); got != len(tt.wantResets) {
-				t.Errorf("logged %d reset lines, want %d", got, len(tt.wantResets))
+			if got := strings.Count(buf.String(), "reset telegram connections"); got != tt.wantLogs {
+				t.Errorf("logged %d reset lines, want %d", got, tt.wantLogs)
 			}
 		})
 	}

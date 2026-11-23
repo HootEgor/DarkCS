@@ -59,12 +59,12 @@ const (
 // pollErrorHandler logs failed getUpdates calls at most once per interval, since the
 // logger may forward to the admin chat and a stall repeats the error every ~11 s. The
 // pause replaces the one gotgbot makes only when no handler is set. Every resetStreak-th
-// consecutive error calls reset: Telegram can keep a live HTTP/2 connection that never
+// consecutive error calls reset, logged like the errors at most once per interval: Telegram can keep a live HTTP/2 connection that never
 // answers getUpdates, which the ping does not detect. Polling runs in one goroutine, so
 // the state needs no lock.
 func pollErrorHandler(log *slog.Logger, interval, pause time.Duration, reset func(), now func() time.Time) func(error) {
-	var last, lastErr time.Time
-	suppressed, streak := 0, 0
+	var last, lastErr, lastReset time.Time
+	suppressed, streak, resets := 0, 0, 0
 	return func(err error) {
 		t := now()
 		if t.Sub(last) >= interval {
@@ -81,9 +81,14 @@ func pollErrorHandler(log *slog.Logger, interval, pause time.Duration, reset fun
 		}
 		lastErr = t
 		if streak >= resetStreak {
-			log.Warn("reset telegram connections")
 			reset()
 			streak = 0
+			resets++
+			if t.Sub(lastReset) >= interval {
+				log.Warn("reset telegram connections", slog.Int("resets", resets))
+				lastReset = t
+				resets = 0
+			}
 		}
 		time.Sleep(pause)
 	}
