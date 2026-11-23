@@ -39,6 +39,7 @@ type userBotAuthService interface {
 type UserBot struct {
 	log         *slog.Logger
 	api         *tgbotapi.Bot
+	resetConns  func()
 	botUsername string
 	chatEngine  *chat.ChatEngine
 	authService userBotAuthService
@@ -55,11 +56,12 @@ func NewUserBot(botName, apiKey string, log *slog.Logger) (*UserBot, error) {
 		botUsername: botName,
 	}
 
-	api, err := newTelegramAPI(apiKey)
+	api, reset, err := newTelegramAPI(apiKey)
 	if err != nil {
 		return nil, err
 	}
 	bot.api = api
+	bot.resetConns = reset
 
 	return bot, nil
 }
@@ -82,7 +84,7 @@ func (b *UserBot) GetAPI() *tgbotapi.Bot {
 // Start begins polling for updates and handling them.
 func (b *UserBot) Start() error {
 	dispatcher := newDispatcher(b.log)
-	updater := newUpdater(dispatcher, b.log)
+	updater := newUpdater(dispatcher, b.log, b.resetConns)
 	b.updater.Store(updater)
 
 	// Group handlers go first so group traffic never reaches the private-chat handlers below.

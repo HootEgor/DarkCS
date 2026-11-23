@@ -16,6 +16,7 @@ import (
 type TgBot struct {
 	log         *slog.Logger
 	api         *tgbotapi.Bot
+	resetConns  func()
 	botUsername string
 	adminIds    []int64
 	minLogLevel slog.Level
@@ -47,11 +48,12 @@ func NewTgBot(botName, apiKey string, adminIds []int64, log *slog.Logger) (*TgBo
 		adminLevels: adminLevels,
 	}
 
-	api, err := newTelegramAPI(apiKey)
+	api, reset, err := newTelegramAPI(apiKey)
 	if err != nil {
 		return nil, err
 	}
 	tgBot.api = api
+	tgBot.resetConns = reset
 
 	return tgBot, nil
 }
@@ -59,7 +61,7 @@ func NewTgBot(botName, apiKey string, adminIds []int64, log *slog.Logger) (*TgBo
 func (t *TgBot) Start() error {
 
 	dispatcher := newDispatcher(t.log)
-	updater := newUpdater(dispatcher, t.log)
+	updater := newUpdater(dispatcher, t.log, t.resetConns)
 
 	dispatcher.AddHandler(handlers.NewCommand("level", t.level))
 	dispatcher.AddHandler(handlers.NewCommand("gdrive_auth", t.handleGDriveAuth))

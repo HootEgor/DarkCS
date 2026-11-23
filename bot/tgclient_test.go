@@ -33,7 +33,7 @@ func TestPollErrorHandler(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var buf bytes.Buffer
-			handle := pollErrorHandler(slog.New(slog.NewTextHandler(&buf, nil)), tt.interval, 0)
+			handle := pollErrorHandler(slog.New(slog.NewTextHandler(&buf, nil)), tt.interval, 0, func() {}, time.Now)
 			for range tt.calls {
 				handle(pollErr)
 			}
@@ -49,4 +49,53 @@ func TestPollErrorHandler(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPollErrorHandlerReset(t *testing.T) {
+	tests := []struct {
+		name       string
+		gaps       []time.Duration // gap before each error after the first
+		wantResets []int           // 1-based error numbers that trigger a reset
+	}{
+		{name: "two errors do not reset", gaps: []time.Duration{11 * time.Second}},
+		{name: "third consecutive error resets", gaps: []time.Duration{11 * time.Second, 11 * time.Second}, wantResets: []int{3}},
+		{name: "streak restarts after reset", gaps: repeat(11*time.Second, 6), wantResets: []int{3, 6}},
+		{name: "long gap restarts streak", gaps: []time.Duration{11 * time.Second, 31 * time.Second, 11 * time.Second, 11 * time.Second}, wantResets: []int{5}},
+		{name: "gap of exactly 30s restarts streak", gaps: []time.Duration{streakGap, streakGap}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			clock := time.Date(2026, 11, 20, 16, 47, 0, 0, time.UTC)
+			n := 0
+			var resets []int
+			handle := pollErrorHandler(slog.New(slog.NewTextHandler(&buf, nil)), time.Minute, 0,
+				func() { resets = append(resets, n) },
+				func() time.Time { return clock })
+
+			n = 1
+			handle(context.DeadlineExceeded)
+			for _, gap := range tt.gaps {
+				clock = clock.Add(gap)
+				n++
+				handle(context.DeadlineExceeded)
+			}
+
+			if fmt.Sprint(resets) != fmt.Sprint(tt.wantResets) {
+				t.Errorf("resets on errors %v, want %v", resets, tt.wantResets)
+			}
+			if got := strings.Count(buf.String(), "reset telegram connections"); got != len(tt.wantResets) {
+				t.Errorf("logged %d reset lines, want %d", got, len(tt.wantResets))
+			}
+		})
+	}
+}
+
+func repeat(d time.Duration, n int) []time.Duration {
+	s := make([]time.Duration, n)
+	for i := range s {
+		s[i] = d
+	}
+	return s
 }
