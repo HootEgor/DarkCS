@@ -37,16 +37,16 @@ type userBotAuthService interface {
 // of approved Telegram groups/forum topics (userbot_group.go) to the CRM; those never
 // reach the ChatEngine.
 type UserBot struct {
-	log         *slog.Logger
-	api         *tgbotapi.Bot
-	resetConns  func()
-	botUsername string
-	chatEngine  *chat.ChatEngine
-	authService userBotAuthService
-	business    businessListener            // nil = Telegram Business updates are ignored
-	groups      groupListener               // nil = group messages are dropped
-	namedTopics sync.Map                    // "chat:thread" topics whose name was learned (userbot_group.go)
-	updater     atomic.Pointer[ext.Updater] // set by Start, used by Stop
+	log               *slog.Logger
+	api               *tgbotapi.Bot
+	recreateTransport func()
+	botUsername       string
+	chatEngine        *chat.ChatEngine
+	authService       userBotAuthService
+	business          businessListener            // nil = Telegram Business updates are ignored
+	groups            groupListener               // nil = group messages are dropped
+	namedTopics       sync.Map                    // "chat:thread" topics whose name was learned (userbot_group.go)
+	updater           atomic.Pointer[ext.Updater] // set by Start, used by Stop
 }
 
 // NewUserBot creates a new user bot instance.
@@ -56,12 +56,12 @@ func NewUserBot(botName, apiKey string, log *slog.Logger) (*UserBot, error) {
 		botUsername: botName,
 	}
 
-	api, reset, err := newTelegramAPI(apiKey)
+	api, recreate, err := newTelegramAPI(apiKey)
 	if err != nil {
 		return nil, err
 	}
 	bot.api = api
-	bot.resetConns = reset
+	bot.recreateTransport = recreate
 
 	return bot, nil
 }
@@ -84,7 +84,7 @@ func (b *UserBot) GetAPI() *tgbotapi.Bot {
 // Start begins polling for updates and handling them.
 func (b *UserBot) Start() error {
 	dispatcher := newDispatcher(b.log)
-	updater := newUpdater(dispatcher, b.log, b.resetConns)
+	updater := newUpdater(dispatcher, b.log, b.recreateTransport)
 	b.updater.Store(updater)
 
 	// Group handlers go first so group traffic never reaches the private-chat handlers below.

@@ -3,10 +3,15 @@ package bot
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -51,7 +56,7 @@ func TestPollErrorHandler(t *testing.T) {
 	}
 }
 
-func TestPollErrorHandlerReset(t *testing.T) {
+func TestPollErrorHandlerRecreate(t *testing.T) {
 	tests := []struct {
 		name       string
 		gaps       []time.Duration // gap before each error after the first
@@ -87,8 +92,8 @@ func TestPollErrorHandlerReset(t *testing.T) {
 			if fmt.Sprint(resets) != fmt.Sprint(tt.wantResets) {
 				t.Errorf("resets on errors %v, want %v", resets, tt.wantResets)
 			}
-			if got := strings.Count(buf.String(), "reset telegram connections"); got != tt.wantLogs {
-				t.Errorf("logged %d reset lines, want %d", got, tt.wantLogs)
+			if got := strings.Count(buf.String(), "recreate telegram transport"); got != tt.wantLogs {
+				t.Errorf("logged %d recreate lines, want %d", got, tt.wantLogs)
 			}
 		})
 	}
@@ -100,4 +105,71 @@ func repeat(d time.Duration, n int) []time.Duration {
 		s[i] = d
 	}
 	return s
+}
+
+func TestSwitchTransport(t *testing.T) {
+	tests := []struct {
+		name      string
+		recreate  bool
+		wantConns int32
+	}{
+		{name: "after a timeout the next request reuses the connection", wantConns: 1},
+		{name: "recreate dials a new connection", recreate: true, wantConns: 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/hang" {
+					<-r.Context().Done()
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			var conns atomic.Int32
+			srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+				if s == http.StateNew {
+					conns.Add(1)
+				}
+			}
+			srv.EnableHTTP2 = true
+			srv.StartTLS()
+			defer srv.Close()
+
+			tlsCfg := srv.Client().Transport.(*http.Transport).TLSClientConfig
+			st := newSwitchTransport(func() *http.Transport {
+				tr := newTelegramTransport()
+				tr.TLSClientConfig = tlsCfg.Clone()
+				return tr
+			})
+			client := &http.Client{Transport: st}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/hang", nil)
+			start := time.Now()
+			_, err := client.Do(req)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("hung request: err = %v, want deadline exceeded", err)
+			}
+			if d := time.Since(start); d > 2*time.Second {
+				t.Fatalf("hung request returned after %s, want ~200ms", d)
+			}
+
+			if tt.recreate {
+				st.recreate()
+			}
+			resp, err := client.Get(srv.URL + "/ok")
+			if err != nil {
+				t.Fatalf("request after timeout: %v", err)
+			}
+			resp.Body.Close()
+			if resp.ProtoMajor != 2 {
+				t.Errorf("proto = %s, want HTTP/2", resp.Proto)
+			}
+			if got := conns.Load(); got != tt.wantConns {
+				t.Errorf("server saw %d connections, want %d", got, tt.wantConns)
+			}
+		})
+	}
 }
