@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"DarkCS/bot/chat"
+	"DarkCS/entity"
 
 	tgbotapi "github.com/PaulSonOfLars/gotgbot/v2"
 )
@@ -137,6 +138,40 @@ func (m *Messenger) SendTextReturningID(chatID, text string) (int64, error) {
 		}
 	}
 	return firstID, nil
+}
+
+// SendTextWithMentions sends one plain-text message whose mentions become Telegram
+// entities: text_mention (by user id, works for members without a username) or mention
+// (an "@username" span). Entities and parse_mode are mutually exclusive, so no HTML here.
+// Callers validate mentions first (entity.ValidateMentions), which also keeps the text
+// within one message.
+func (m *Messenger) SendTextWithMentions(chatID, text string, mentions []entity.Mention) (int64, error) {
+	id, err := strconv.ParseInt(chatID, 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	sent, err := m.api.SendMessage(id, text, m.messageOpts(&tgbotapi.SendMessageOpts{Entities: mentionEntities(mentions)}))
+	if err != nil {
+		return 0, err
+	}
+	if sent == nil {
+		return 0, nil
+	}
+	return sent.MessageId, nil
+}
+
+// mentionEntities converts CRM mentions (UTF-16 offsets, as Telegram counts) to entities.
+func mentionEntities(mentions []entity.Mention) []tgbotapi.MessageEntity {
+	entities := make([]tgbotapi.MessageEntity, 0, len(mentions))
+	for _, mn := range mentions {
+		e := tgbotapi.MessageEntity{Type: "mention", Offset: int64(mn.Offset), Length: int64(mn.Length)}
+		if mn.UserID > 0 {
+			e.Type = "text_mention"
+			e.User = &tgbotapi.User{Id: mn.UserID}
+		}
+		entities = append(entities, e)
+	}
+	return entities
 }
 
 // messageOpts adds the business connection and forum topic to SendMessage options (nil allowed).

@@ -54,6 +54,12 @@ type Repository interface {
 	NameGroupTopicIfUnknown(chatID, threadID int64, name string) error
 	ListGroupTopics(chatID int64) ([]entity.TelegramGroupTopic, error)
 	MigrateTelegramGroup(oldChatID, newChatID int64) error
+	UpsertGroupMember(u entity.TelegramGroupMemberUpdate) error
+	SyncGroupAdmins(chatID int64, admins []entity.TelegramGroupMemberUpdate, memberCount int64, at time.Time) error
+	ListGroupMembers(chatID int64, includeLeft bool) ([]entity.TelegramGroupMember, error)
+	GetGroupMember(chatID, userID int64) (*entity.TelegramGroupMember, error)
+	SetGroupMemberPhoto(chatID, userID int64, fileID primitive.ObjectID, uniqueID string, checkedAt time.Time) error
+	DeleteFile(fileID primitive.ObjectID) error
 
 	EditChatMessageText(platform, userID, channel string, tgMessageID int64, text string, editedAt time.Time) (*entity.ChatMessage, error)
 	MarkChatMessagesDeleted(platform, userID, channel string, tgMessageIDs []int64, deletedAt time.Time) ([]entity.ChatMessage, error)
@@ -182,6 +188,9 @@ type Core struct {
 	// groupLeaver makes the bot leave rejected groups. Both nil when the user bot is disabled.
 	groupMessenger func(threadID int64) chat.Messenger
 	groupLeaver    GroupLeaver
+	// groupInspector asks Telegram about group members (admins, count, photos); nil when
+	// the user bot is disabled, then the member list is served from the registry only.
+	groupInspector GroupInspector
 }
 
 // defaultAIConcurrency is used until SetAILimits is called.
@@ -279,6 +288,11 @@ func (c *Core) SetGroupMessengerFactory(f func(threadID int64) chat.Messenger) {
 // SetGroupLeaver lets rejecting a group in the CRM make the bot leave it.
 func (c *Core) SetGroupLeaver(l GroupLeaver) {
 	c.groupLeaver = l
+}
+
+// SetGroupInspector lets the CRM member list query Telegram for admins, member count and photos.
+func (c *Core) SetGroupInspector(i GroupInspector) {
+	c.groupInspector = i
 }
 
 func (c *Core) Init() {

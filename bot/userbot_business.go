@@ -33,6 +33,7 @@ var allowedUpdates = []string{
 	"message",
 	"edited_message", // group chat edits (userbot_group.go)
 	"my_chat_member", // the bot added to / removed from groups
+	"chat_member",    // members joining/leaving/promoted in groups (only sent to admin bots; userbot_group_members.go)
 	"callback_query",
 	"business_connection",
 	"business_message",

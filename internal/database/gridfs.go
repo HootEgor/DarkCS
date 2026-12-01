@@ -45,6 +45,18 @@ func (m *MongoDB) UploadFile(filename string, reader io.Reader, meta entity.File
 	return fileID, size, nil
 }
 
+// DeleteFile removes a file from GridFS (used for replaced group member photos).
+func (m *MongoDB) DeleteFile(fileID primitive.ObjectID) error {
+	bucket, err := gridfs.NewBucket(m.client.Database(m.database))
+	if err != nil {
+		return fmt.Errorf("gridfs bucket: %w", err)
+	}
+	if err := bucket.Delete(fileID); err != nil {
+		return fmt.Errorf("gridfs delete: %w", err)
+	}
+	return nil
+}
+
 // gridfsReadCloser wraps a GridFS download stream and disconnects
 // the MongoDB client when closed.
 type gridfsReadCloser struct {

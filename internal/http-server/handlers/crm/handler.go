@@ -26,7 +26,7 @@ type Core interface {
 	GetActiveChats(username string) ([]entity.ChatSummary, error)
 	GetChatMessages(platform, userID, channel string, limit, offset int) ([]entity.ChatMessage, error)
 	ListMessagesSince(ctx context.Context, since time.Time, afterID primitive.ObjectID, platforms []string, limit int) ([]entity.ChatMessage, error)
-	SendCrmMessage(platform, userID, channel, text, operatorID string) error
+	SendCrmMessage(platform, userID, channel, text, operatorID string, mentions []entity.Mention) error
 	DownloadFile(fileID primitive.ObjectID) (filename, mimeType string, reader io.ReadCloser, err error)
 	UploadFile(filename string, reader io.Reader, meta entity.FileMetadata) (primitive.ObjectID, int64, error)
 	SendCrmFiles(platform, userID, channel, caption, operatorID string, attachments []entity.Attachment) error
@@ -40,6 +40,8 @@ type Core interface {
 	RejectGroup(chatID int64, username string) (*entity.TelegramGroup, error)
 	ListGroupTopics(chatID int64) ([]entity.TelegramGroupTopic, error)
 	RenameGroupTopic(chatID, threadID int64, name string) error
+	ListGroupMembers(chatID int64, includeLeft bool) (*entity.TelegramGroupMembers, error)
+	GetGroupMember(chatID, userID int64) (*entity.TelegramGroupMember, error)
 }
 
 // isChannelUnavailable reports errors meaning the chat cannot be written to right now
@@ -256,6 +258,8 @@ func GetMessages(log *slog.Logger, handler Core) http.HandlerFunc {
 }
 
 // SendMessage allows a manager to send a message to a user on any platform.
+// Body: {"text": "...", "mentions": [{"offset": 0, "length": 5, "user_id": 123}]}; mentions
+// are optional and only accepted for telegram_group chats (see docs/crm-telegram-groups.md).
 func SendMessage(log *slog.Logger, handler Core) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		platform := chi.URLParam(r, "platform")
@@ -268,7 +272,8 @@ func SendMessage(log *slog.Logger, handler Core) http.HandlerFunc {
 		}
 
 		var req struct {
-			Text string `json:"text"`
+			Text     string           `json:"text"`
+			Mentions []entity.Mention `json:"mentions"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Text == "" {
 			render.Status(r, http.StatusBadRequest)
@@ -276,7 +281,12 @@ func SendMessage(log *slog.Logger, handler Core) http.HandlerFunc {
 			return
 		}
 
-		err := handler.SendCrmMessage(platform, userID, chatChannel(r), req.Text, operatorID(r))
+		err := handler.SendCrmMessage(platform, userID, chatChannel(r), req.Text, operatorID(r), req.Mentions)
+		if errors.Is(err, entity.ErrInvalidMention) {
+			render.Status(r, http.StatusBadRequest)
+			render.JSON(w, r, response.Error(err.Error()))
+			return
+		}
 		if isChannelUnavailable(err) {
 			render.Status(r, http.StatusConflict)
 			render.JSON(w, r, response.Error(err.Error()))

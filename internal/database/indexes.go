@@ -105,6 +105,9 @@ var indexSpecs = []indexSpec{
 	{groupTopicsCollection, []mongo.IndexModel{
 		unique(bson.D{{"chat_id", 1}, {"thread_id", 1}}),
 	}},
+	{groupMembersCollection, []mongo.IndexModel{
+		unique(bson.D{{"chat_id", 1}, {"user_id", 1}}),
+	}},
 }
 
 // droppedIndexes are indexes from earlier versions that conflict with the current set.

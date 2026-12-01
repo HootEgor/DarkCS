@@ -59,10 +59,13 @@ type ChatMessage struct {
 	DeletedAt    *time.Time `json:"deleted_at,omitempty" bson:"deleted_at,omitempty"`
 	// OperatorID identifies the CRM operator who sent a manager reply (the X-Operator-Id
 	// request header); empty for bot, client and imported messages.
-	OperatorID    string `json:"operator_id,omitempty" bson:"operator_id,omitempty"`
-	UserName      string `json:"user_name,omitempty" bson:"-"`
-	MessengerName string `json:"messenger_name,omitempty" bson:"-"`
-	ContactKey    string `json:"contact_key,omitempty" bson:"-"`
+	OperatorID string `json:"operator_id,omitempty" bson:"operator_id,omitempty"`
+	// Mentions are the member mentions of a CRM reply to a Telegram group (offsets in
+	// UTF-16 code units of Text), so the CRM can render them as links.
+	Mentions      []Mention `json:"mentions,omitempty" bson:"mentions,omitempty"`
+	UserName      string    `json:"user_name,omitempty" bson:"-"`
+	MessengerName string    `json:"messenger_name,omitempty" bson:"-"`
+	ContactKey    string    `json:"contact_key,omitempty" bson:"-"`
 	// UserPhone is the phone a registered user shared with the bot; filled only on the
 	// incremental feed (GET /crm/messages), where consumers match people by it.
 	UserPhone string `json:"user_phone,omitempty" bson:"-"`

@@ -42,6 +42,7 @@ type groupListener interface {
 	NameGroupTopicIfUnknown(chatID, threadID int64, name string) error
 	MigrateGroup(oldChatID, newChatID int64) error
 	EditGroupMessage(userID, channel string, tgMessageID int64, text string, editedAt time.Time) error
+	SaveGroupMember(u entity.TelegramGroupMemberUpdate) error
 }
 
 // SetGroupListener enables the Telegram group relay.
@@ -67,6 +68,11 @@ func (b *UserBot) addGroupHandlers(dispatcher *ext.Dispatcher) {
 		name:     "group_my_chat_member",
 		check:    func(ctx *ext.Context) bool { return ctx.MyChatMember != nil && isGroupChat(&ctx.MyChatMember.Chat) },
 		response: b.handleGroupMembership,
+	})
+	dispatcher.AddHandler(updateHandler{
+		name:     "group_chat_member",
+		check:    func(ctx *ext.Context) bool { return ctx.ChatMember != nil && isGroupChat(&ctx.ChatMember.Chat) },
+		response: b.handleGroupChatMember,
 	})
 	dispatcher.AddHandler(updateHandler{
 		name:     "group_message",
@@ -225,9 +231,12 @@ func (b *UserBot) handleGroupMessage(_ *tgbotapi.Bot, ctx *ext.Context) error {
 		return err
 	}
 
-	// Topic names and the title are kept even while pending, so they are known on approval.
+	// Topic names, the title and members are kept even while pending, so they are known
+	// on approval.
 	b.learnTopicName(msg)
-	if b.saveGroupServiceMessage(msg) {
+	service := b.saveGroupServiceMessage(msg)
+	b.trackGroupMembers(group, msg, service)
+	if service {
 		return nil
 	}
 	if group.Status != entity.GroupStatusApproved {

@@ -193,7 +193,7 @@ func (m *MongoDB) ListGroupTopics(chatID int64) ([]entity.TelegramGroupTopic, er
 }
 
 // MigrateTelegramGroup moves a group upgraded to a supergroup to its new chat id: the group
-// record, its topics, stored messages and read receipts. A plain group has no topics, so its
+// record, its topics and members, stored messages and read receipts. A plain group has no topics, so its
 // messages (empty channel) stay one chat. Every step is idempotent, so a retry is safe.
 func (m *MongoDB) MigrateTelegramGroup(oldChatID, newChatID int64) error {
 	oldID, newID := strconv.FormatInt(oldChatID, 10), strconv.FormatInt(newChatID, 10)
@@ -221,6 +221,35 @@ func (m *MongoDB) MigrateTelegramGroup(oldChatID, newChatID int64) error {
 		bson.D{{"$set", bson.D{{"chat_id", newChatID}}}},
 	); err != nil {
 		return fmt.Errorf("mongodb migrate group topics: %w", err)
+	}
+	// The new supergroup may already have members registered from its first messages;
+	// those documents win and the old duplicates are dropped before moving the rest.
+	members := m.collection(groupMembersCollection)
+	cursor, err := members.Find(m.ctx, bson.D{{"chat_id", newChatID}},
+		options.Find().SetProjection(bson.D{{"user_id", 1}}))
+	if err != nil {
+		return fmt.Errorf("mongodb find migrated group members: %w", err)
+	}
+	var rows []struct {
+		UserID int64 `bson:"user_id"`
+	}
+	if err := cursor.All(m.ctx, &rows); err != nil {
+		return fmt.Errorf("mongodb decode migrated group members: %w", err)
+	}
+	known := make(bson.A, 0, len(rows))
+	for _, r := range rows {
+		known = append(known, r.UserID)
+	}
+	if len(known) > 0 {
+		if _, err := members.DeleteMany(m.ctx, bson.D{{"chat_id", oldChatID}, {"user_id", bson.D{{"$in", known}}}}); err != nil {
+			return fmt.Errorf("mongodb drop duplicate group members: %w", err)
+		}
+	}
+	if _, err := members.UpdateMany(m.ctx,
+		bson.D{{"chat_id", oldChatID}},
+		bson.D{{"$set", bson.D{{"chat_id", newChatID}}}},
+	); err != nil {
+		return fmt.Errorf("mongodb migrate group members: %w", err)
 	}
 	// updated_at moves so incremental consumers re-pull the messages under their new chat id.
 	if _, err := m.collection(chatMessagesCollection).UpdateMany(m.ctx,

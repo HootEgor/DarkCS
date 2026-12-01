@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"DarkCS/entity"
+
 	tgbotapi "github.com/PaulSonOfLars/gotgbot/v2"
 )
 
@@ -108,5 +110,31 @@ func TestGroupMessengerTopic(t *testing.T) {
 				t.Fatalf("SendChatAction opts = %+v", api.actionOpts)
 			}
 		})
+	}
+}
+
+func TestSendTextWithMentions(t *testing.T) {
+	api := &fakeAPI{}
+	m := NewGroupMessenger(api, 7)
+
+	id, err := m.SendTextWithMentions("-100", "Hi @ivan_p and Olena", []entity.Mention{
+		{Offset: 3, Length: 7},
+		{Offset: 15, Length: 5, UserID: 42},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != 101 {
+		t.Fatalf("id = %d, want 101", id)
+	}
+	opts := api.msgOpts
+	if opts == nil || opts.ParseMode != "" || opts.MessageThreadId != 7 || len(opts.Entities) != 2 {
+		t.Fatalf("unexpected options: %+v", opts)
+	}
+	if e := opts.Entities[0]; e.Type != "mention" || e.Offset != 3 || e.Length != 7 || e.User != nil {
+		t.Fatalf("username mention = %+v", e)
+	}
+	if e := opts.Entities[1]; e.Type != "text_mention" || e.Offset != 15 || e.Length != 5 || e.User == nil || e.User.Id != 42 {
+		t.Fatalf("text mention = %+v", e)
 	}
 }

@@ -258,6 +258,7 @@ func main() {
 			return tgmessenger.NewGroupMessenger(userBot.GetAPI(), threadID)
 		})
 		handler.SetGroupLeaver(userBot)
+		handler.SetGroupInspector(userBot) // member list: admins, count, profile photos
 		go func() {
 			defer safego.Recover(lg, "user telegram bot")
 			if err := userBot.Start(); err != nil {

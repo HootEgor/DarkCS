@@ -276,9 +276,25 @@ type textIDSender interface {
 	SendTextReturningID(chatID, text string) (int64, error)
 }
 
+// mentionSender is implemented by messengers that can send member mentions (Telegram).
+type mentionSender interface {
+	SendTextWithMentions(chatID, text string, mentions []entity.Mention) (int64, error)
+}
+
 // SendCrmMessage sends a message from a manager to a user via their platform. operatorID
 // is the CRM operator behind the reply (may be empty) and is stored on the message.
-func (c *Core) SendCrmMessage(platform, userID, channel, text, operatorID string) error {
+// mentions (optional, Telegram groups only) turn spans of text into member mentions; a
+// message without them is sent exactly as before.
+func (c *Core) SendCrmMessage(platform, userID, channel, text, operatorID string, mentions []entity.Mention) error {
+	if len(mentions) > 0 {
+		if platform != entity.PlatformTelegramGroup {
+			return fmt.Errorf("%w: mentions are only supported in %s chats", entity.ErrInvalidMention, entity.PlatformTelegramGroup)
+		}
+		if err := entity.ValidateMentions(text, mentions); err != nil {
+			return err
+		}
+	}
+
 	messenger, err := c.crmMessenger(platform, userID, channel)
 	if err != nil {
 		return err
@@ -288,7 +304,13 @@ func (c *Core) SendCrmMessage(platform, userID, channel, text, operatorID string
 	// id so later edits/deletions can be mirrored and history imports dedupe against them.
 	var tgMessageID int64
 	keepsTgID := platform == entity.PlatformTelegramBusiness || platform == entity.PlatformTelegramGroup
-	if s, ok := messenger.(textIDSender); ok && keepsTgID {
+	if len(mentions) > 0 {
+		s, ok := messenger.(mentionSender)
+		if !ok {
+			return fmt.Errorf("%w: messenger for %s cannot send mentions", entity.ErrInvalidMention, platform)
+		}
+		tgMessageID, err = s.SendTextWithMentions(userID, text, mentions)
+	} else if s, ok := messenger.(textIDSender); ok && keepsTgID {
 		tgMessageID, err = s.SendTextReturningID(userID, text)
 	} else {
 		err = messenger.SendText(userID, text)
@@ -311,6 +333,7 @@ func (c *Core) SendCrmMessage(platform, userID, channel, text, operatorID string
 		UpdatedAt:   now,
 		TgMessageID: tgMessageID,
 		OperatorID:  operatorID,
+		Mentions:    mentions,
 	}
 
 	if err := c.repo.SaveChatMessage(msg); err != nil {

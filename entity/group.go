@@ -39,8 +39,12 @@ type TelegramGroup struct {
 	AddedByName string     `json:"added_by_name,omitempty" bson:"added_by_name,omitempty"`
 	ReviewedBy  string     `json:"reviewed_by,omitempty" bson:"reviewed_by,omitempty"`
 	ReviewedAt  *time.Time `json:"reviewed_at,omitempty" bson:"reviewed_at,omitempty"`
-	CreatedAt   time.Time  `json:"created_at" bson:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at" bson:"updated_at"`
+	// MemberCount (getChatMemberCount) and the admins are refreshed from Telegram when the
+	// member list is requested and MembersSyncedAt is stale (see core.ListGroupMembers).
+	MemberCount     int64      `json:"member_count,omitempty" bson:"member_count,omitempty"`
+	MembersSyncedAt *time.Time `json:"members_synced_at,omitempty" bson:"members_synced_at,omitempty"`
+	CreatedAt       time.Time  `json:"created_at" bson:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at" bson:"updated_at"`
 }
 
 // TelegramGroupTopic caches a forum topic name. The Bot API cannot list topics, so names

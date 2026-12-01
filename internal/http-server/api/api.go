@@ -231,6 +231,8 @@ func New(ctx context.Context, conf *config.Config, log *slog.Logger, handler Han
 				r.Post("/groups/{chat_id}/reject", crm.RejectGroup(log, handler))
 				r.Get("/groups/{chat_id}/topics", crm.GetGroupTopics(log, handler))
 				r.Put("/groups/{chat_id}/topics/{thread_id}", crm.RenameGroupTopic(log, handler))
+				r.Get("/groups/{chat_id}/members", crm.GetGroupMembers(log, handler))
+				r.Get("/groups/{chat_id}/members/{member_id}", crm.GetGroupMember(log, handler))
 			})
 		})
 	})

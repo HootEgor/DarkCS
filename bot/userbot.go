@@ -34,8 +34,8 @@ type userBotAuthService interface {
 
 // UserBot is the Telegram bot for general users using the unified ChatEngine.
 // It also relays chats of connected Telegram Business accounts (userbot_business.go) and
-// of approved Telegram groups/forum topics (userbot_group.go) to the CRM; those never
-// reach the ChatEngine.
+// of approved Telegram groups/forum topics (userbot_group.go) to the CRM, keeping a
+// registry of group members (userbot_group_members.go); those never reach the ChatEngine.
 type UserBot struct {
 	log               *slog.Logger
 	api               *tgbotapi.Bot
