@@ -311,7 +311,9 @@ func corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Content-Type")
+		// X-Operator-Id names the CRM operator behind a reply (crm.SendMessage/SendFile);
+		// without it the browser preflight fails and every CRM send is blocked.
+		w.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Content-Type, X-Operator-Id")
 
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusOK)
