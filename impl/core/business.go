@@ -45,7 +45,8 @@ func (c *Core) EditBusinessMessage(userID, channel string, tgMessageID int64, te
 }
 
 // DeleteBusinessMessages mirrors messages deleted in a Telegram Business chat. They are
-// only marked deleted so the CRM keeps the record.
+// only marked deleted so the CRM keeps the record. CRM clients get the legacy
+// messages_deleted event and a message_deleted event per message.
 func (c *Core) DeleteBusinessMessages(userID, channel string, tgMessageIDs []int64, deletedAt time.Time) error {
 	marked, err := c.repo.MarkChatMessagesDeleted(entity.PlatformTelegramBusiness, userID, channel, tgMessageIDs, deletedAt)
 	if err != nil || len(marked) == 0 {
@@ -59,6 +60,9 @@ func (c *Core) DeleteBusinessMessages(userID, channel string, tgMessageIDs []int
 			tgIDs[i] = m.TgMessageID
 		}
 		c.wsHub.BroadcastMessagesDeleted(entity.PlatformTelegramBusiness, userID, channel, ids, tgIDs, deletedAt)
+		for i := range marked {
+			c.wsHub.BroadcastMessageDeleted(*c.presentMessage(&marked[i]))
+		}
 	}
 	return nil
 }

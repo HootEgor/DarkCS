@@ -270,71 +270,109 @@ func (c *Core) crmMessenger(platform, userID, channel string) (chat.Messenger, e
 	return c.businessMessenger(conn.ConnectionID), nil
 }
 
-// textIDSender is implemented by messengers that report the platform id of a sent text
-// (the Telegram messenger).
-type textIDSender interface {
-	SendTextReturningID(chatID, text string) (int64, error)
+// Optional messenger capabilities (implemented by the Telegram messenger). The core keeps
+// to these interfaces so it does not depend on a platform package.
+type (
+	// textIDSender reports the Telegram ids of every message a text went out as.
+	textIDSender interface {
+		SendTextReturningIDs(chatID, text string) ([]int64, error)
+	}
+	// mentionSender sends member mentions and an optional bold author line as entities.
+	mentionSender interface {
+		SendTextWithMentions(chatID, text string, mentions []entity.Mention, boldLen int) (int64, error)
+	}
+	// fileIDSender reports the Telegram id of a sent file.
+	fileIDSender interface {
+		SendFileReturningID(chatID string, file chat.FileMessage) (int64, error)
+	}
+)
+
+// isTelegramPlatform reports whether manager replies on platform are Telegram messages,
+// which keep their ids and can be edited and deleted through the CRM.
+func isTelegramPlatform(platform string) bool {
+	return platform == entity.PlatformTelegram ||
+		platform == entity.PlatformTelegramBusiness ||
+		platform == entity.PlatformTelegramGroup
 }
 
-// mentionSender is implemented by messengers that can send member mentions (Telegram).
-type mentionSender interface {
-	SendTextWithMentions(chatID, text string, mentions []entity.Mention) (int64, error)
-}
-
-// SendCrmMessage sends a message from a manager to a user via their platform. operatorID
-// is the CRM operator behind the reply (may be empty) and is stored on the message.
+// SendCrmMessage sends a message from a manager to a user via their platform and returns
+// the stored message (its id is what the CRM edits and deletes by). operatorID is the CRM
+// operator behind the reply (may be empty). authorName (optional) signs the message: in
+// Telegram it becomes a bold first line and the text is escaped (sent literally); other
+// platforms get it as a plain first line. Text is stored without the signature.
 // mentions (optional, Telegram groups only) turn spans of text into member mentions; a
-// message without them is sent exactly as before.
-func (c *Core) SendCrmMessage(platform, userID, channel, text, operatorID string, mentions []entity.Mention) error {
+// message without them and without authorName is sent exactly as before.
+func (c *Core) SendCrmMessage(platform, userID, channel, text, operatorID, authorName string, mentions []entity.Mention) (*entity.ChatMessage, error) {
+	authorName = entity.NormalizeAuthorName(authorName)
 	if len(mentions) > 0 {
 		if platform != entity.PlatformTelegramGroup {
-			return fmt.Errorf("%w: mentions are only supported in %s chats", entity.ErrInvalidMention, entity.PlatformTelegramGroup)
+			return nil, fmt.Errorf("%w: mentions are only supported in %s chats", entity.ErrInvalidMention, entity.PlatformTelegramGroup)
 		}
 		if err := entity.ValidateMentions(text, mentions); err != nil {
-			return err
+			return nil, err
+		}
+		full, shifted, _ := entity.SignMentions(authorName, text, mentions)
+		if err := entity.ValidateMentions(full, shifted); err != nil {
+			return nil, err
 		}
 	}
 
 	messenger, err := c.crmMessenger(platform, userID, channel)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	// For all platforms, chatID == userID. Business and group replies keep their Telegram
-	// id so later edits/deletions can be mirrored and history imports dedupe against them.
-	var tgMessageID int64
-	keepsTgID := platform == entity.PlatformTelegramBusiness || platform == entity.PlatformTelegramGroup
-	if len(mentions) > 0 {
+	// For all platforms, chatID == userID. Telegram replies keep their message ids so the
+	// CRM can edit/delete them and business/group ones match mirrored edits and imports.
+	tg := isTelegramPlatform(platform)
+	var tgIDs []int64
+	switch {
+	case len(mentions) > 0:
 		s, ok := messenger.(mentionSender)
 		if !ok {
-			return fmt.Errorf("%w: messenger for %s cannot send mentions", entity.ErrInvalidMention, platform)
+			return nil, fmt.Errorf("%w: messenger for %s cannot send mentions", entity.ErrInvalidMention, platform)
 		}
-		tgMessageID, err = s.SendTextWithMentions(userID, text, mentions)
-	} else if s, ok := messenger.(textIDSender); ok && keepsTgID {
-		tgMessageID, err = s.SendTextReturningID(userID, text)
-	} else {
-		err = messenger.SendText(userID, text)
+		full, shifted, boldLen := entity.SignMentions(authorName, text, mentions)
+		var id int64
+		if id, err = s.SendTextWithMentions(userID, full, shifted, boldLen); id != 0 {
+			tgIDs = []int64{id}
+		}
+	default:
+		out := text
+		if authorName != "" {
+			if tg {
+				out = entity.SignedTelegramHTML(authorName, text)
+			} else {
+				out = entity.SignedPlainText(authorName, text)
+			}
+		}
+		if s, ok := messenger.(textIDSender); ok && tg {
+			tgIDs, err = s.SendTextReturningIDs(userID, out)
+		} else {
+			err = messenger.SendText(userID, out)
+		}
 	}
 	if err != nil {
-		return fmt.Errorf("send message to %s/%s: %w", platform, userID, err)
+		return nil, fmt.Errorf("send message to %s/%s: %w", platform, userID, err)
 	}
 
-	// Store as outgoing message with sender="manager"
 	now := time.Now()
 	msg := entity.ChatMessage{
-		Platform:    platform,
-		UserID:      userID,
-		Channel:     channel,
-		ChatID:      userID,
-		Direction:   "outgoing",
-		Sender:      "manager",
-		Text:        text,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-		TgMessageID: tgMessageID,
-		OperatorID:  operatorID,
-		Mentions:    mentions,
+		ID:         primitive.NewObjectID(),
+		Platform:   platform,
+		UserID:     userID,
+		Channel:    channel,
+		ChatID:     userID,
+		Direction:  "outgoing",
+		Sender:     "manager",
+		Text:       text,
+		AuthorName: authorName,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+		OperatorID: operatorID,
+		Mentions:   mentions,
 	}
+	setTgIDs(&msg, tgIDs)
 
 	if err := c.repo.SaveChatMessage(msg); err != nil {
 		c.log.Error("failed to save outgoing CRM message",
@@ -344,13 +382,25 @@ func (c *Core) SendCrmMessage(platform, userID, channel, text, operatorID string
 		)
 	}
 
+	c.enrichMessageUser(&msg)
 	// Broadcast to WebSocket so other managers see it
 	if c.wsHub != nil {
-		c.enrichMessageUser(&msg)
 		c.wsHub.BroadcastMessage(msg)
 	}
 
-	return nil
+	return &msg, nil
+}
+
+// setTgIDs stores the Telegram ids of a reply: the first in TgMessageID, all of them in
+// TgMessageIDs only when there are several.
+func setTgIDs(msg *entity.ChatMessage, ids []int64) {
+	if len(ids) == 0 {
+		return
+	}
+	msg.TgMessageID = ids[0]
+	if len(ids) > 1 {
+		msg.TgMessageIDs = ids
+	}
 }
 
 // UpdateUserPlatformInfo saves a platform-specific username for the user.
@@ -472,19 +522,32 @@ func (c *Core) DownloadFile(fileID primitive.ObjectID) (string, string, io.ReadC
 
 // SendCrmFiles sends files from a manager to a user via their platform messenger.
 // It downloads each file from GridFS, sends it via the platform, then saves a single
-// ChatMessage carrying operatorID (the CRM operator behind the send; may be empty).
-func (c *Core) SendCrmFiles(platform, userID, channel, caption, operatorID string, attachments []entity.Attachment) error {
+// ChatMessage carrying operatorID (the CRM operator behind the send; may be empty) and
+// returns it. The caption, signed with authorName when given (see SendCrmMessage), goes
+// with the first file only; a signature is sent even without a caption.
+func (c *Core) SendCrmFiles(platform, userID, channel, caption, operatorID, authorName string, attachments []entity.Attachment) (*entity.ChatMessage, error) {
+	authorName = entity.NormalizeAuthorName(authorName)
 	messenger, err := c.crmMessenger(platform, userID, channel)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	tg := isTelegramPlatform(platform)
+	idSender, _ := messenger.(fileIDSender)
 
 	// Send caption only with the first file
-	fileCaption := caption
+	fileCaption, captionHTML := caption, false
+	if authorName != "" {
+		if tg {
+			fileCaption, captionHTML = entity.SignedTelegramHTML(authorName, caption), true
+		} else {
+			fileCaption = entity.SignedPlainText(authorName, caption)
+		}
+	}
+	var tgIDs []int64
 	for _, att := range attachments {
 		_, meta, reader, err := c.repo.DownloadFile(att.FileID)
 		if err != nil {
-			return fmt.Errorf("download file %s: %w", att.FileID.Hex(), err)
+			return nil, fmt.Errorf("download file %s: %w", att.FileID.Hex(), err)
 		}
 
 		// Build a public file URL for platforms that send links instead of streaming bytes.
@@ -493,20 +556,30 @@ func (c *Core) SendCrmFiles(platform, userID, channel, caption, operatorID strin
 			fileURL = c.publicURL + "/api/v1" + fileurl.SignURL(att.FileID.Hex(), c.signingSecret, 15*time.Minute)
 		}
 
-		sendErr := messenger.SendFile(userID, chat.FileMessage{
-			Reader:   reader,
-			Filename: att.Filename,
-			MIMEType: meta.MIMEType,
-			Caption:  fileCaption,
-			URL:      fileURL,
-		})
+		file := chat.FileMessage{
+			Reader:      reader,
+			Filename:    att.Filename,
+			MIMEType:    meta.MIMEType,
+			Caption:     fileCaption,
+			CaptionHTML: captionHTML,
+			URL:         fileURL,
+		}
+		var sendErr error
+		if idSender != nil && tg {
+			var id int64
+			if id, sendErr = idSender.SendFileReturningID(userID, file); id != 0 {
+				tgIDs = append(tgIDs, id)
+			}
+		} else {
+			sendErr = messenger.SendFile(userID, file)
+		}
 		reader.Close()
 
 		if sendErr != nil {
-			return fmt.Errorf("send file to %s/%s: %w", platform, userID, sendErr)
+			return nil, fmt.Errorf("send file to %s/%s: %w", platform, userID, sendErr)
 		}
 
-		fileCaption = ""
+		fileCaption, captionHTML = "", false
 	}
 
 	// Populate URLs for WebSocket broadcast
@@ -516,6 +589,7 @@ func (c *Core) SendCrmFiles(platform, userID, channel, caption, operatorID strin
 
 	now := time.Now()
 	msg := entity.ChatMessage{
+		ID:          primitive.NewObjectID(),
 		Platform:    platform,
 		UserID:      userID,
 		Channel:     channel,
@@ -523,11 +597,13 @@ func (c *Core) SendCrmFiles(platform, userID, channel, caption, operatorID strin
 		Direction:   "outgoing",
 		Sender:      "manager",
 		Text:        caption,
+		AuthorName:  authorName,
 		Attachments: attachments,
 		CreatedAt:   now,
 		UpdatedAt:   now,
 		OperatorID:  operatorID,
 	}
+	setTgIDs(&msg, tgIDs)
 
 	if err := c.repo.SaveChatMessage(msg); err != nil {
 		c.log.Error("failed to save outgoing file message",
@@ -537,12 +613,12 @@ func (c *Core) SendCrmFiles(platform, userID, channel, caption, operatorID strin
 		)
 	}
 
+	c.enrichMessageUser(&msg)
 	if c.wsHub != nil {
-		c.enrichMessageUser(&msg)
 		c.wsHub.BroadcastMessage(msg)
 	}
 
-	return nil
+	return &msg, nil
 }
 
 // SaveAndBroadcastChatMessage saves a chat message and broadcasts it via WebSocket.

@@ -40,23 +40,37 @@ type ChatMessage struct {
 	// equals CreatedAt on insert (live or imported) and moves on every later mutation
 	// (edit, soft delete, group migration). Never older than CreatedAt.
 	UpdatedAt time.Time `json:"updated_at" bson:"updated_at"`
-	// TgMessageID is the Telegram message id (telegram_business and telegram_group); it
-	// matches later edits and deduplicates history imported from a Telegram Desktop export.
+	// TgMessageID is the Telegram message id (all Telegram platforms; bot chat replies only
+	// since CRM edit/delete exists); it matches later edits and deduplicates history
+	// imported from a Telegram Desktop export.
 	TgMessageID int64 `json:"tg_message_id,omitempty" bson:"tg_message_id,omitempty"`
+	// TgMessageIDs lists every Telegram message of a CRM reply that went out as several
+	// (a text over 4096 characters, several files), first = TgMessageID. Empty when the
+	// reply is a single Telegram message. A CRM delete removes all of them.
+	TgMessageIDs []int64 `json:"tg_message_ids,omitempty" bson:"tg_message_ids,omitempty"`
 	// AuthorID, AuthorName and AuthorUsername identify the member who wrote a group chat
 	// message (telegram_group only; a group has many writers, so user_id is not a person).
 	// The CRM chooses whether to show the display name or the @username.
+	// On a manager reply AuthorName is the author_name signature the CRM sent: Text stays
+	// the bare text and the signature is rendered (bold first line) only in the messenger,
+	// also on later edits.
 	AuthorID       int64  `json:"author_id,omitempty" bson:"author_id,omitempty"`
 	AuthorName     string `json:"author_name,omitempty" bson:"author_name,omitempty"`
 	AuthorUsername string `json:"author_username,omitempty" bson:"author_username,omitempty"`
 	// Imported marks messages loaded from a chat history export rather than received live.
 	Imported bool `json:"imported,omitempty" bson:"imported,omitempty"`
-	// EditedAt, OriginalText and DeletedAt mirror edits and deletions made in Telegram
-	// Business chats. Deleted messages are kept (soft delete) so the CRM keeps a record;
-	// OriginalText is the text before the first edit.
+	// EditedAt, OriginalText, PreviousText and DeletedAt record edits and deletions, made in
+	// Telegram (mirrored) or by a manager through the CRM. Deleted messages are kept (soft
+	// delete, Text unchanged) so the CRM keeps a record for history and dialogue analysis.
+	// OriginalText is the text before the first edit, PreviousText the text before the
+	// latest one. EditedBy/DeletedBy are the X-Operator-Id of a CRM edit/delete (empty when
+	// done in Telegram or without the header).
 	EditedAt     *time.Time `json:"edited_at,omitempty" bson:"edited_at,omitempty"`
 	OriginalText string     `json:"original_text,omitempty" bson:"original_text,omitempty"`
+	PreviousText string     `json:"previous_text,omitempty" bson:"previous_text,omitempty"`
+	EditedBy     string     `json:"edited_by,omitempty" bson:"edited_by,omitempty"`
 	DeletedAt    *time.Time `json:"deleted_at,omitempty" bson:"deleted_at,omitempty"`
+	DeletedBy    string     `json:"deleted_by,omitempty" bson:"deleted_by,omitempty"`
 	// OperatorID identifies the CRM operator who sent a manager reply (the X-Operator-Id
 	// request header); empty for bot, client and imported messages.
 	OperatorID string `json:"operator_id,omitempty" bson:"operator_id,omitempty"`

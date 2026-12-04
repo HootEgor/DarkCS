@@ -159,21 +159,26 @@ func businessMessageFilter(platform, userID, channel string, tgMessageIDs ...int
 }
 
 // EditChatMessageText mirrors an edit made in Telegram: it replaces the text, keeps the
-// text from before the first edit in original_text and stamps edited_at. Returns the
-// updated message, or nil when the message is not stored (e.g. older than the connection).
+// text from before the first edit in original_text and the one before this edit in
+// previous_text, and stamps edited_at. Returns the updated message, or nil when the
+// message is not stored (e.g. older than the connection) or already has this text (an
+// echo of an edit made through the CRM, which must not overwrite previous_text).
 func (m *MongoDB) EditChatMessageText(platform, userID, channel string, tgMessageID int64, text string, editedAt time.Time) (*entity.ChatMessage, error) {
 	// A pipeline update so original_text is only set once; $literal keeps a text that
 	// starts with "$" from being read as a field path. updated_at is the server-side
 	// change time (not editedAt, which Telegram reports and may be in the past).
 	update := mongo.Pipeline{{{Key: "$set", Value: bson.D{
 		{"original_text", bson.D{{"$ifNull", bson.A{"$original_text", "$text"}}}},
+		{"previous_text", "$text"},
 		{"text", bson.D{{"$literal", text}}},
 		{"edited_at", editedAt},
 		{"updated_at", time.Now().UTC()},
 	}}}}
+	filter := businessMessageFilter(platform, userID, channel, tgMessageID)
+	filter = append(filter, bson.E{Key: "text", Value: bson.D{{"$ne", text}}})
 	var msg entity.ChatMessage
 	err := m.collection(chatMessagesCollection).FindOneAndUpdate(m.ctx,
-		businessMessageFilter(platform, userID, channel, tgMessageID),
+		filter,
 		update,
 		options.FindOneAndUpdate().SetReturnDocument(options.After),
 	).Decode(&msg)
@@ -183,8 +188,9 @@ func (m *MongoDB) EditChatMessageText(platform, userID, channel string, tgMessag
 	return &msg, nil
 }
 
-// MarkChatMessagesDeleted soft-deletes messages deleted in Telegram and returns the ids
-// of the stored messages that were marked (unknown Telegram ids are ignored).
+// MarkChatMessagesDeleted soft-deletes messages deleted in Telegram and returns the
+// stored messages that were marked, as they are after the update (unknown Telegram ids
+// and messages already deleted are ignored).
 func (m *MongoDB) MarkChatMessagesDeleted(platform, userID, channel string, tgMessageIDs []int64, deletedAt time.Time) ([]entity.ChatMessage, error) {
 	if len(tgMessageIDs) == 0 {
 		return nil, nil
@@ -193,7 +199,7 @@ func (m *MongoDB) MarkChatMessagesDeleted(platform, userID, channel string, tgMe
 	filter := businessMessageFilter(platform, userID, channel, tgMessageIDs...)
 	filter = append(filter, bson.E{Key: "deleted_at", Value: bson.D{{"$exists", false}}})
 
-	cursor, err := collection.Find(m.ctx, filter, options.Find().SetProjection(bson.D{{"_id", 1}, {"tg_message_id", 1}}))
+	cursor, err := collection.Find(m.ctx, filter)
 	if err != nil {
 		return nil, fmt.Errorf("mongodb find deleted messages: %w", err)
 	}
@@ -205,13 +211,16 @@ func (m *MongoDB) MarkChatMessagesDeleted(platform, userID, channel string, tgMe
 		return nil, nil
 	}
 
+	now := time.Now().UTC()
 	ids := make(bson.A, len(marked))
 	for i := range marked {
 		ids[i] = marked[i].ID
+		marked[i].DeletedAt = &deletedAt
+		marked[i].UpdatedAt = now
 	}
 	_, err = collection.UpdateMany(m.ctx,
 		bson.D{{"_id", bson.D{{"$in", ids}}}},
-		bson.D{{"$set", bson.D{{"deleted_at", deletedAt}, {"updated_at", time.Now().UTC()}}}},
+		bson.D{{"$set", bson.D{{"deleted_at", deletedAt}, {"updated_at", now}}}},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("mongodb mark messages deleted: %w", err)

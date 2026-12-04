@@ -17,6 +17,9 @@ type FileMessage struct {
 	URL      string // Public download URL for platforms that require a link (Instagram, WhatsApp).
 	// Protected forbids forwarding/saving where the platform supports it (Telegram).
 	Protected bool
+	// CaptionHTML marks Caption as Telegram HTML (escaped by the caller, e.g. a signed CRM
+	// caption); other platforms never get it set.
+	CaptionHTML bool
 }
 
 // Messenger is the platform UI adapter interface.

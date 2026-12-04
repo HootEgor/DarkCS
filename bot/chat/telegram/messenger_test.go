@@ -120,7 +120,7 @@ func TestSendTextWithMentions(t *testing.T) {
 	id, err := m.SendTextWithMentions("-100", "Hi @ivan_p and Olena", []entity.Mention{
 		{Offset: 3, Length: 7},
 		{Offset: 15, Length: 5, UserID: 42},
-	})
+	}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

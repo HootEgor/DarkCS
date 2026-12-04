@@ -18,13 +18,19 @@ var (
 // bot as its chatbot. It is keyed by OwnerUserID because the connection id changes when
 // the owner reconnects the bot, while the owner id is the stable chat channel.
 type BusinessConnection struct {
-	OwnerUserID   int64     `json:"owner_user_id" bson:"owner_user_id"`
-	ConnectionID  string    `json:"-" bson:"connection_id"` // lets the bot write as the account; not exposed to the CRM
-	OwnerName     string    `json:"name" bson:"owner_name"`
-	OwnerUsername string    `json:"username,omitempty" bson:"owner_username,omitempty"`
-	IsEnabled     bool      `json:"is_enabled" bson:"is_enabled"`
-	CanReply      bool      `json:"can_reply" bson:"can_reply"`
-	UpdatedAt     time.Time `json:"updated_at" bson:"updated_at"`
+	OwnerUserID   int64  `json:"owner_user_id" bson:"owner_user_id"`
+	ConnectionID  string `json:"-" bson:"connection_id"` // lets the bot write as the account; not exposed to the CRM
+	OwnerName     string `json:"name" bson:"owner_name"`
+	OwnerUsername string `json:"username,omitempty" bson:"owner_username,omitempty"`
+	IsEnabled     bool   `json:"is_enabled" bson:"is_enabled"`
+	CanReply      bool   `json:"can_reply" bson:"can_reply"`
+	// CanDeleteOutgoing (messages the bot sent) and CanDeleteAll (any message, including
+	// ones the owner wrote in Telegram) are the delete rights the owner granted; the CRM
+	// can hide "delete" without them. Connections stored before these fields read false
+	// until the owner's next connection update, so DarkCS never refuses on them itself.
+	CanDeleteOutgoing bool      `json:"can_delete_outgoing" bson:"can_delete_outgoing"`
+	CanDeleteAll      bool      `json:"can_delete_all" bson:"can_delete_all"`
+	UpdatedAt         time.Time `json:"updated_at" bson:"updated_at"`
 }
 
 // BusinessContact caches the Telegram profile of a client who wrote to a business

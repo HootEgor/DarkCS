@@ -20,6 +20,10 @@ type TelegramAPI interface {
 	SendDocument(chatId int64, document tgbotapi.InputFileOrString, opts *tgbotapi.SendDocumentOpts) (*tgbotapi.Message, error)
 	SendVideo(chatId int64, video tgbotapi.InputFileOrString, opts *tgbotapi.SendVideoOpts) (*tgbotapi.Message, error)
 	EditMessageText(text string, opts *tgbotapi.EditMessageTextOpts) (*tgbotapi.Message, bool, error)
+	EditMessageCaption(opts *tgbotapi.EditMessageCaptionOpts) (*tgbotapi.Message, bool, error)
+	DeleteMessage(chatId int64, messageId int64, opts *tgbotapi.DeleteMessageOpts) (bool, error)
+	DeleteMessages(chatId int64, messageIds []int64, opts *tgbotapi.DeleteMessagesOpts) (bool, error)
+	DeleteBusinessMessages(businessConnectionId string, messageIds []int64, opts *tgbotapi.DeleteBusinessMessagesOpts) (bool, error)
 	SendChatAction(chatId int64, action string, opts *tgbotapi.SendChatActionOpts) (bool, error)
 	GetFile(fileId string, opts *tgbotapi.GetFileOpts) (*tgbotapi.File, error)
 }
@@ -92,19 +96,33 @@ func (m *Messenger) SendVideo(chatID string, r io.Reader, cachedFileID, publicUR
 }
 
 func (m *Messenger) SendFile(chatID string, file chat.FileMessage) error {
+	_, err := m.SendFileReturningID(chatID, file)
+	return err
+}
+
+// SendFileReturningID is SendFile that also returns the Telegram id of the sent message,
+// so a CRM file reply can later be deleted or have its caption edited.
+func (m *Messenger) SendFileReturningID(chatID string, file chat.FileMessage) (int64, error) {
 	id, err := strconv.ParseInt(chatID, 10, 64)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	doc := tgbotapi.InputFileByReader(file.Filename, file.Reader)
-	_, err = m.api.SendDocument(id, doc, &tgbotapi.SendDocumentOpts{
+	opts := &tgbotapi.SendDocumentOpts{
 		BusinessConnectionId: m.businessConnectionID,
 		MessageThreadId:      m.topicID(),
 		Caption:              file.Caption,
 		ProtectContent:       file.Protected,
 		RequestOpts:          uploadRequestOpts,
-	})
-	return err
+	}
+	if file.CaptionHTML {
+		opts.ParseMode = "HTML"
+	}
+	doc := tgbotapi.InputFileByReader(file.Filename, file.Reader)
+	sent, err := m.api.SendDocument(id, doc, opts)
+	if err != nil || sent == nil {
+		return 0, err
+	}
+	return sent.MessageId, nil
 }
 
 // SendText sends text with HTML parse mode, so callers may use markup such as the ТТН
@@ -119,11 +137,22 @@ func (m *Messenger) SendText(chatID, text string) error {
 // SendTextReturningID is SendText that also returns the Telegram id of the first sent
 // message, so Telegram Business replies can be matched to later edits and deletions.
 func (m *Messenger) SendTextReturningID(chatID, text string) (int64, error) {
-	id, err := strconv.ParseInt(chatID, 10, 64)
-	if err != nil {
+	ids, err := m.SendTextReturningIDs(chatID, text)
+	if len(ids) == 0 {
 		return 0, err
 	}
-	var firstID int64
+	return ids[0], err
+}
+
+// SendTextReturningIDs is SendText that returns the Telegram ids of every chunk sent, so
+// a CRM reply split into several messages can be deleted whole. On error the ids of the
+// chunks already sent are returned with it.
+func (m *Messenger) SendTextReturningIDs(chatID, text string) ([]int64, error) {
+	id, err := strconv.ParseInt(chatID, 10, 64)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
 	for _, chunk := range chat.SplitText(text, chat.TelegramTextLimit) {
 		var sent *tgbotapi.Message
 		sent, err = m.api.SendMessage(id, chunk, m.messageOpts(&tgbotapi.SendMessageOpts{ParseMode: "HTML"}))
@@ -131,26 +160,27 @@ func (m *Messenger) SendTextReturningID(chatID, text string) (int64, error) {
 			sent, err = m.api.SendMessage(id, chunk, m.messageOpts(nil))
 		}
 		if err != nil {
-			return firstID, err
+			return ids, err
 		}
-		if firstID == 0 && sent != nil {
-			firstID = sent.MessageId
+		if sent != nil {
+			ids = append(ids, sent.MessageId)
 		}
 	}
-	return firstID, nil
+	return ids, nil
 }
 
 // SendTextWithMentions sends one plain-text message whose mentions become Telegram
 // entities: text_mention (by user id, works for members without a username) or mention
 // (an "@username" span). Entities and parse_mode are mutually exclusive, so no HTML here.
 // Callers validate mentions first (entity.ValidateMentions), which also keeps the text
-// within one message.
-func (m *Messenger) SendTextWithMentions(chatID, text string, mentions []entity.Mention) (int64, error) {
+// within one message. boldLen > 0 makes the first boldLen UTF-16 units bold: the author
+// signature line (entity.SignMentions).
+func (m *Messenger) SendTextWithMentions(chatID, text string, mentions []entity.Mention, boldLen int) (int64, error) {
 	id, err := strconv.ParseInt(chatID, 10, 64)
 	if err != nil {
 		return 0, err
 	}
-	sent, err := m.api.SendMessage(id, text, m.messageOpts(&tgbotapi.SendMessageOpts{Entities: mentionEntities(mentions)}))
+	sent, err := m.api.SendMessage(id, text, m.messageOpts(&tgbotapi.SendMessageOpts{Entities: textEntities(mentions, boldLen)}))
 	if err != nil {
 		return 0, err
 	}
@@ -160,9 +190,13 @@ func (m *Messenger) SendTextWithMentions(chatID, text string, mentions []entity.
 	return sent.MessageId, nil
 }
 
-// mentionEntities converts CRM mentions (UTF-16 offsets, as Telegram counts) to entities.
-func mentionEntities(mentions []entity.Mention) []tgbotapi.MessageEntity {
-	entities := make([]tgbotapi.MessageEntity, 0, len(mentions))
+// textEntities converts CRM mentions (UTF-16 offsets, as Telegram counts) to entities,
+// preceded by a bold entity over the first boldLen units when boldLen > 0.
+func textEntities(mentions []entity.Mention, boldLen int) []tgbotapi.MessageEntity {
+	entities := make([]tgbotapi.MessageEntity, 0, len(mentions)+1)
+	if boldLen > 0 {
+		entities = append(entities, tgbotapi.MessageEntity{Type: "bold", Offset: 0, Length: int64(boldLen)})
+	}
 	for _, mn := range mentions {
 		e := tgbotapi.MessageEntity{Type: "mention", Offset: int64(mn.Offset), Length: int64(mn.Length)}
 		if mn.UserID > 0 {

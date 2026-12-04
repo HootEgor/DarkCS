@@ -352,3 +352,67 @@ func (m *MongoDB) GetReadReceipts(username string) ([]entity.ChatReadReceipt, er
 
 	return receipts, nil
 }
+
+// GetChatMessage returns a stored chat message by id, or nil when there is none.
+func (m *MongoDB) GetChatMessage(id primitive.ObjectID) (*entity.ChatMessage, error) {
+	var msg entity.ChatMessage
+	err := m.collection(chatMessagesCollection).FindOne(m.ctx, bson.D{{"_id", id}}).Decode(&msg)
+	if err != nil {
+		return nil, m.findError(err)
+	}
+	return &msg, nil
+}
+
+// EditCrmChatMessage records a manager's edit made through the CRM: the new text and
+// mentions, original_text (kept from the first edit), previous_text (the text replaced
+// now), edited_at/edited_by and updated_at. Deleted messages are not changed. Returns the
+// updated message, or nil when no live message has the id.
+func (m *MongoDB) EditCrmChatMessage(id primitive.ObjectID, text string, mentions []entity.Mention, operatorID string, editedAt time.Time) (*entity.ChatMessage, error) {
+	// A pipeline update so original_text is only set once; $literal keeps user text and
+	// mention documents from being read as expressions.
+	var mentionsValue any = "$$REMOVE"
+	if len(mentions) > 0 {
+		mentionsValue = bson.D{{"$literal", mentions}}
+	}
+	var editedBy any = "$$REMOVE"
+	if operatorID != "" {
+		editedBy = operatorID
+	}
+	update := mongo.Pipeline{{{Key: "$set", Value: bson.D{
+		{"original_text", bson.D{{"$ifNull", bson.A{"$original_text", "$text"}}}},
+		{"previous_text", "$text"},
+		{"text", bson.D{{"$literal", text}}},
+		{"mentions", mentionsValue},
+		{"edited_at", editedAt},
+		{"edited_by", editedBy},
+		{"updated_at", time.Now().UTC()},
+	}}}}
+	filter := bson.D{{"_id", id}, {"deleted_at", bson.D{{"$exists", false}}}}
+	var msg entity.ChatMessage
+	err := m.collection(chatMessagesCollection).FindOneAndUpdate(m.ctx, filter, update,
+		options.FindOneAndUpdate().SetReturnDocument(options.After),
+	).Decode(&msg)
+	if err != nil {
+		return nil, m.findError(err)
+	}
+	return &msg, nil
+}
+
+// MarkChatMessageDeleted soft-deletes one message deleted through the CRM: text and
+// attachments stay for history, deleted_at/deleted_by mark it. Returns the updated
+// message, or nil when no live message has the id.
+func (m *MongoDB) MarkChatMessageDeleted(id primitive.ObjectID, operatorID string, deletedAt time.Time) (*entity.ChatMessage, error) {
+	set := bson.D{{"deleted_at", deletedAt}, {"updated_at", time.Now().UTC()}}
+	if operatorID != "" {
+		set = append(set, bson.E{Key: "deleted_by", Value: operatorID})
+	}
+	filter := bson.D{{"_id", id}, {"deleted_at", bson.D{{"$exists", false}}}}
+	var msg entity.ChatMessage
+	err := m.collection(chatMessagesCollection).FindOneAndUpdate(m.ctx, filter, bson.D{{"$set", set}},
+		options.FindOneAndUpdate().SetReturnDocument(options.After),
+	).Decode(&msg)
+	if err != nil {
+		return nil, m.findError(err)
+	}
+	return &msg, nil
+}

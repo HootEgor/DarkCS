@@ -26,10 +26,12 @@ type Core interface {
 	GetActiveChats(username string) ([]entity.ChatSummary, error)
 	GetChatMessages(platform, userID, channel string, limit, offset int) ([]entity.ChatMessage, error)
 	ListMessagesSince(ctx context.Context, since time.Time, afterID primitive.ObjectID, platforms []string, limit int) ([]entity.ChatMessage, error)
-	SendCrmMessage(platform, userID, channel, text, operatorID string, mentions []entity.Mention) error
+	SendCrmMessage(platform, userID, channel, text, operatorID, authorName string, mentions []entity.Mention) (*entity.ChatMessage, error)
+	EditCrmMessage(platform, userID, channel, messageID, text, operatorID string, mentions []entity.Mention) (*entity.ChatMessage, error)
+	DeleteCrmMessage(platform, userID, channel, messageID, operatorID string) (*entity.ChatMessage, error)
 	DownloadFile(fileID primitive.ObjectID) (filename, mimeType string, reader io.ReadCloser, err error)
 	UploadFile(filename string, reader io.Reader, meta entity.FileMetadata) (primitive.ObjectID, int64, error)
-	SendCrmFiles(platform, userID, channel, caption, operatorID string, attachments []entity.Attachment) error
+	SendCrmFiles(platform, userID, channel, caption, operatorID, authorName string, attachments []entity.Attachment) (*entity.ChatMessage, error)
 	FileSigningSecret() string
 	IssueWsTicket(username string) (string, error)
 	ListBusinessAccounts() ([]entity.BusinessConnection, error)
@@ -42,13 +44,6 @@ type Core interface {
 	RenameGroupTopic(chatID, threadID int64, name string) error
 	ListGroupMembers(chatID int64, includeLeft bool) (*entity.TelegramGroupMembers, error)
 	GetGroupMember(chatID, userID int64) (*entity.TelegramGroupMember, error)
-}
-
-// isChannelUnavailable reports errors meaning the chat cannot be written to right now
-// (premium account disconnected, group not approved or bot removed); their text is
-// meant for the manager and they map to 409.
-func isChannelUnavailable(err error) bool {
-	return errors.Is(err, entity.ErrChannelUnavailable) || errors.Is(err, entity.ErrGroupUnavailable)
 }
 
 // chatChannel reads the optional ?channel= query that, with platform and user_id,
@@ -257,9 +252,11 @@ func GetMessages(log *slog.Logger, handler Core) http.HandlerFunc {
 	}
 }
 
-// SendMessage allows a manager to send a message to a user on any platform.
-// Body: {"text": "...", "mentions": [{"offset": 0, "length": 5, "user_id": 123}]}; mentions
-// are optional and only accepted for telegram_group chats (see docs/crm-telegram-groups.md).
+// SendMessage allows a manager to send a message to a user on any platform and returns
+// the stored message (data = ChatMessage; its id addresses later edits and deletions).
+// Body: {"text": "...", "author_name": "Олена", "mentions": [{"offset": 0, "length": 5, "user_id": 123}]};
+// author_name (optional) signs the message with a bold first line; mentions are optional
+// and only accepted for telegram_group chats (see docs/crm-telegram-groups.md).
 func SendMessage(log *slog.Logger, handler Core) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		platform := chi.URLParam(r, "platform")
@@ -272,8 +269,9 @@ func SendMessage(log *slog.Logger, handler Core) http.HandlerFunc {
 		}
 
 		var req struct {
-			Text     string           `json:"text"`
-			Mentions []entity.Mention `json:"mentions"`
+			Text       string           `json:"text"`
+			AuthorName string           `json:"author_name"`
+			Mentions   []entity.Mention `json:"mentions"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Text == "" {
 			render.Status(r, http.StatusBadRequest)
@@ -281,28 +279,119 @@ func SendMessage(log *slog.Logger, handler Core) http.HandlerFunc {
 			return
 		}
 
-		err := handler.SendCrmMessage(platform, userID, chatChannel(r), req.Text, operatorID(r), req.Mentions)
-		if errors.Is(err, entity.ErrInvalidMention) {
-			render.Status(r, http.StatusBadRequest)
-			render.JSON(w, r, response.Error(err.Error()))
-			return
-		}
-		if isChannelUnavailable(err) {
-			render.Status(r, http.StatusConflict)
-			render.JSON(w, r, response.Error(err.Error()))
-			return
-		}
+		msg, err := handler.SendCrmMessage(platform, userID, chatChannel(r), req.Text, operatorID(r), req.AuthorName, req.Mentions)
 		if err != nil {
-			log.Error("failed to send CRM message",
-				slog.String("platform", platform),
-				slog.String("user_id", userID),
-				slog.String("error", err.Error()),
-			)
-			render.Status(r, http.StatusInternalServerError)
-			render.JSON(w, r, response.Error("Failed to send message"))
+			if !renderKnownError(w, r, err) {
+				log.Error("failed to send CRM message",
+					slog.String("platform", platform),
+					slog.String("user_id", userID),
+					slog.String("error", err.Error()),
+				)
+				render.Status(r, http.StatusInternalServerError)
+				render.JSON(w, r, response.Error("Failed to send message"))
+			}
 			return
 		}
 
-		render.JSON(w, r, response.Ok("message sent"))
+		render.JSON(w, r, response.Ok(msg))
 	}
+}
+
+// EditMessage changes the text of a manager message in Telegram and in the CRM; the
+// previous text is kept (previous_text, original_text) and edited_at/edited_by are set.
+// Endpoint: PUT /api/v1/crm/chats/{platform}/{user_id}/messages/{id}[?channel=]
+// Body: {"text": "...", "mentions": [...]} (mentions: telegram_group only; for a file
+// message text is its caption and may be empty). Returns the updated message.
+func EditMessage(log *slog.Logger, handler Core) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		platform, userID, messageID := chi.URLParam(r, "platform"), chi.URLParam(r, "user_id"), chi.URLParam(r, "id")
+		var req struct {
+			Text     *string          `json:"text"`
+			Mentions []entity.Mention `json:"mentions"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Text == nil {
+			render.Status(r, http.StatusBadRequest)
+			render.JSON(w, r, response.ErrorCode(entity.ErrTextRequired.Code, "text is required"))
+			return
+		}
+
+		msg, err := handler.EditCrmMessage(platform, userID, chatChannel(r), messageID, *req.Text, operatorID(r), req.Mentions)
+		if err != nil {
+			if !renderKnownError(w, r, err) {
+				log.Error("failed to edit CRM message",
+					slog.String("platform", platform),
+					slog.String("user_id", userID),
+					slog.String("message_id", messageID),
+					slog.String("error", err.Error()),
+				)
+				render.Status(r, http.StatusInternalServerError)
+				render.JSON(w, r, response.Error("Failed to edit message"))
+			}
+			return
+		}
+		render.JSON(w, r, response.Ok(msg))
+	}
+}
+
+// DeleteMessage deletes a manager message in Telegram for everyone; the CRM keeps it with
+// deleted_at/deleted_by and its text. Repeating the call returns the deleted message.
+// Endpoint: DELETE /api/v1/crm/chats/{platform}/{user_id}/messages/{id}[?channel=]
+func DeleteMessage(log *slog.Logger, handler Core) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		platform, userID, messageID := chi.URLParam(r, "platform"), chi.URLParam(r, "user_id"), chi.URLParam(r, "id")
+		msg, err := handler.DeleteCrmMessage(platform, userID, chatChannel(r), messageID, operatorID(r))
+		if err != nil {
+			if !renderKnownError(w, r, err) {
+				log.Error("failed to delete CRM message",
+					slog.String("platform", platform),
+					slog.String("user_id", userID),
+					slog.String("message_id", messageID),
+					slog.String("error", err.Error()),
+				)
+				render.Status(r, http.StatusInternalServerError)
+				render.JSON(w, r, response.Error("Failed to delete message"))
+			}
+			return
+		}
+		render.JSON(w, r, response.Ok(msg))
+	}
+}
+
+// crmErrorStatus is the HTTP status of each entity.CrmError code: 404 for a message that
+// is not in the chat, 400/422 for a request that can never succeed, 409 for refusals of
+// the chat's current state or of Telegram.
+var crmErrorStatus = map[string]int{
+	entity.ErrMessageNotFound.Code:    http.StatusNotFound,
+	entity.ErrTextRequired.Code:       http.StatusBadRequest,
+	entity.ErrTextTooLong.Code:        http.StatusUnprocessableEntity,
+	entity.ErrEditNotSupported.Code:   http.StatusUnprocessableEntity,
+	entity.ErrMessageNotEditable.Code: http.StatusForbidden,
+}
+
+// renderKnownError writes the response for errors whose text is meant for the manager and
+// reports whether err was one; other errors are left to the caller (logged, 500).
+func renderKnownError(w http.ResponseWriter, r *http.Request, err error) bool {
+	if ce, ok := entity.IsCrmError(err); ok {
+		status, found := crmErrorStatus[ce.Code]
+		if !found {
+			status = http.StatusConflict
+		}
+		render.Status(r, status)
+		render.JSON(w, r, response.ErrorCode(ce.Code, ce.Message))
+		return true
+	}
+	switch {
+	case errors.Is(err, entity.ErrInvalidMention):
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, response.ErrorCode("invalid_mention", err.Error()))
+	case errors.Is(err, entity.ErrChannelUnavailable):
+		render.Status(r, http.StatusConflict)
+		render.JSON(w, r, response.ErrorCode("channel_unavailable", err.Error()))
+	case errors.Is(err, entity.ErrGroupUnavailable):
+		render.Status(r, http.StatusConflict)
+		render.JSON(w, r, response.ErrorCode("group_unavailable", err.Error()))
+	default:
+		return false
+	}
+	return true
 }

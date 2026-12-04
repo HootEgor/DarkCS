@@ -18,8 +18,10 @@ const maxFilesPerRequest = 20
 // SendFile handles file uploads from a CRM manager to a user.
 // Endpoint: POST /api/v1/crm/chats/{platform}/{user_id}/send-file[?channel=]
 // Content-Type: multipart/form-data
-// Fields: files (multiple), caption (optional text)
+// Fields: files (multiple), caption (optional text), author_name (optional signature,
+// a bold first line of the caption)
 // Optional header X-Operator-Id: the CRM operator sending, stored on the message.
+// Returns the stored message (data = ChatMessage with id).
 func SendFile(log *slog.Logger, handler Core) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		platform := chi.URLParam(r, "platform")
@@ -108,23 +110,20 @@ func SendFile(log *slog.Logger, handler Core) http.HandlerFunc {
 			})
 		}
 
-		err := handler.SendCrmFiles(platform, userID, chatChannel(r), caption, operatorID(r), attachments)
-		if isChannelUnavailable(err) {
-			render.Status(r, http.StatusConflict)
-			render.JSON(w, r, response.Error(err.Error()))
-			return
-		}
+		msg, err := handler.SendCrmFiles(platform, userID, chatChannel(r), caption, operatorID(r), r.FormValue("author_name"), attachments)
 		if err != nil {
-			log.Error("failed to send files",
-				slog.String("platform", platform),
-				slog.String("user_id", userID),
-				slog.String("error", err.Error()),
-			)
-			render.Status(r, http.StatusInternalServerError)
-			render.JSON(w, r, response.Error("failed to send files"))
+			if !renderKnownError(w, r, err) {
+				log.Error("failed to send files",
+					slog.String("platform", platform),
+					slog.String("user_id", userID),
+					slog.String("error", err.Error()),
+				)
+				render.Status(r, http.StatusInternalServerError)
+				render.JSON(w, r, response.Error("failed to send files"))
+			}
 			return
 		}
 
-		render.JSON(w, r, response.Ok("files sent"))
+		render.JSON(w, r, response.Ok(msg))
 	}
 }

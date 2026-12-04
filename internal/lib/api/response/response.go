@@ -6,7 +6,9 @@ type Response struct {
 	Data          interface{} `json:"data,omitempty"`
 	Success       bool        `json:"success" validate:"required"`
 	StatusMessage string      `json:"status_message"`
-	Timestamp     string      `json:"timestamp"`
+	// Code is a stable machine-readable error code (ErrorCode); absent on other responses.
+	Code      string `json:"code,omitempty"`
+	Timestamp string `json:"timestamp"`
 }
 
 func Ok(data interface{}) Response {
@@ -24,4 +26,12 @@ func Error(message string) Response {
 		StatusMessage: message,
 		Timestamp:     clock.Now(),
 	}
+}
+
+// ErrorCode is Error with a machine-readable code clients can branch on while showing
+// message to the user.
+func ErrorCode(code, message string) Response {
+	r := Error(message)
+	r.Code = code
+	return r
 }

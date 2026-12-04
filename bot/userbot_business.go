@@ -98,6 +98,11 @@ func (b *UserBot) addBusinessHandlers(dispatcher *ext.Dispatcher) {
 // media messages change the caption. Only the text is mirrored, not replaced media.
 func (b *UserBot) handleBusinessEdit(_ *tgbotapi.Bot, ctx *ext.Context) error {
 	msg := ctx.EditedBusinessMessage
+	// Our own CRM edits come back as updates too: they are stored already, and the echo
+	// would replace the bare text with the rendered one (author signature included).
+	if msg.SenderBusinessBot != nil && msg.SenderBusinessBot.Id == b.api.Id {
+		return nil
+	}
 	conn, err := b.businessConnection(msg.BusinessConnectionId)
 	if err != nil {
 		b.log.Error("unknown business connection", slog.String("connection_id", msg.BusinessConnectionId), sl.Err(err))
@@ -167,12 +172,14 @@ func (b *UserBot) handleBusinessConnection(_ *tgbotapi.Bot, ctx *ext.Context) er
 
 func toBusinessConnection(bc *tgbotapi.BusinessConnection) entity.BusinessConnection {
 	return entity.BusinessConnection{
-		OwnerUserID:   bc.User.Id,
-		ConnectionID:  bc.Id,
-		OwnerName:     strings.TrimSpace(bc.User.FirstName + " " + bc.User.LastName),
-		OwnerUsername: bc.User.Username,
-		IsEnabled:     bc.IsEnabled,
-		CanReply:      bc.Rights != nil && bc.Rights.CanReply,
+		OwnerUserID:       bc.User.Id,
+		ConnectionID:      bc.Id,
+		OwnerName:         strings.TrimSpace(bc.User.FirstName + " " + bc.User.LastName),
+		OwnerUsername:     bc.User.Username,
+		IsEnabled:         bc.IsEnabled,
+		CanReply:          bc.Rights != nil && bc.Rights.CanReply,
+		CanDeleteOutgoing: bc.Rights != nil && bc.Rights.CanDeleteOutgoingMessages,
+		CanDeleteAll:      bc.Rights != nil && bc.Rights.CanDeleteAllMessages,
 	}
 }
 

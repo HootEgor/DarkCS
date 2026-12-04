@@ -16,7 +16,7 @@ type ClientMessageHandler interface {
 
 // Event represents a WebSocket event sent to CRM clients.
 type Event struct {
-	Type string      `json:"type"` // "new_message", "message_edited", "messages_deleted", "typing", "read_receipt", "history_imported", "group_updated"
+	Type string      `json:"type"` // "new_message", "message_edited", "message_deleted", "messages_deleted", "typing", "read_receipt", "history_imported", "group_updated"
 	Data interface{} `json:"data"`
 }
 
@@ -119,7 +119,18 @@ func (h *Hub) BroadcastReadReceipt(username, platform, userID, channel string) {
 	}
 }
 
-// BroadcastMessageEdited sends the updated message after an edit made in Telegram.
+// BroadcastMessageDeleted sends a message_deleted event with the full message as stored
+// after a deletion (deleted_at set, text kept), whether a manager deleted it through the
+// CRM or it was deleted in a Telegram Business chat.
+func (h *Hub) BroadcastMessageDeleted(msg entity.ChatMessage) {
+	h.broadcast <- &Event{
+		Type: "message_deleted",
+		Data: msg,
+	}
+}
+
+// BroadcastMessageEdited sends the updated message after an edit, made in Telegram or by a
+// manager through the CRM.
 func (h *Hub) BroadcastMessageEdited(msg entity.ChatMessage) {
 	h.broadcast <- &Event{
 		Type: "message_edited",
@@ -128,7 +139,8 @@ func (h *Hub) BroadcastMessageEdited(msg entity.ChatMessage) {
 }
 
 // BroadcastMessagesDeleted reports messages deleted in Telegram (they stay stored, marked
-// deleted). ids are the CRM message ids, tgMessageIDs the matching Telegram ids.
+// deleted). ids are the CRM message ids, tgMessageIDs the matching Telegram ids. Kept for
+// existing clients; each message is also sent as message_deleted.
 func (h *Hub) BroadcastMessagesDeleted(platform, userID, channel string, ids []string, tgMessageIDs []int64, deletedAt time.Time) {
 	h.broadcast <- &Event{
 		Type: "messages_deleted",

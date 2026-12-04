@@ -63,6 +63,9 @@ type Repository interface {
 
 	EditChatMessageText(platform, userID, channel string, tgMessageID int64, text string, editedAt time.Time) (*entity.ChatMessage, error)
 	MarkChatMessagesDeleted(platform, userID, channel string, tgMessageIDs []int64, deletedAt time.Time) ([]entity.ChatMessage, error)
+	GetChatMessage(id primitive.ObjectID) (*entity.ChatMessage, error)
+	EditCrmChatMessage(id primitive.ObjectID, text string, mentions []entity.Mention, operatorID string, editedAt time.Time) (*entity.ChatMessage, error)
+	MarkChatMessageDeleted(id primitive.ObjectID, operatorID string, deletedAt time.Time) (*entity.ChatMessage, error)
 
 	GetEarliestLiveMessageTime(platform, userID, channel string) (*time.Time, error)
 	InsertImportedMessages(msgs []entity.ChatMessage) (int, error)
