@@ -436,3 +436,42 @@ func (m *MongoDB) GetChatMessageByTgID(platform, userID, channel string, tgMessa
 	}
 	return &msg, nil
 }
+
+// SetChatMessageReactions replaces our reactions on a message (none = removed) and
+// returns it as updated, or nil when there is no message with the id.
+func (m *MongoDB) SetChatMessageReactions(id primitive.ObjectID, reactions []entity.Reaction) (*entity.ChatMessage, error) {
+	now := time.Now().UTC()
+	update := bson.D{{"$set", bson.D{{"reactions", reactions}, {"updated_at", now}}}}
+	if len(reactions) == 0 {
+		update = bson.D{{"$set", bson.D{{"updated_at", now}}}, {"$unset", bson.D{{"reactions", ""}}}}
+	}
+	var msg entity.ChatMessage
+	err := m.collection(chatMessagesCollection).FindOneAndUpdate(m.ctx, bson.D{{"_id", id}}, update,
+		options.FindOneAndUpdate().SetReturnDocument(options.After),
+	).Decode(&msg)
+	if err != nil {
+		return nil, m.findError(err)
+	}
+	return &msg, nil
+}
+
+// LatestIncomingTgMessageID returns the Telegram id of the newest incoming message of a
+// chat created at or before `before`, or 0 when there is none with a Telegram id.
+func (m *MongoDB) LatestIncomingTgMessageID(platform, userID, channel string, before time.Time) (int64, error) {
+	filter := bson.D{
+		{"platform", platform},
+		{"user_id", userID},
+		channelFilter(channel),
+		{"direction", "incoming"},
+		{"tg_message_id", bson.D{{"$gt", 0}}},
+		{"created_at", bson.D{{"$lte", before}}},
+	}
+	var msg entity.ChatMessage
+	err := m.collection(chatMessagesCollection).FindOne(m.ctx, filter,
+		options.FindOne().SetSort(bson.D{{"created_at", -1}}),
+	).Decode(&msg)
+	if err != nil {
+		return 0, m.findError(err) // nil when there is no such message
+	}
+	return msg.TgMessageID, nil
+}

@@ -225,6 +225,7 @@ func New(ctx context.Context, conf *config.Config, log *slog.Logger, handler Han
 				r.Post("/chats/{platform}/{user_id}/send-file", crm.SendFile(log, handler))
 				r.Put("/chats/{platform}/{user_id}/messages/{id}", crm.EditMessage(log, handler))
 				r.Delete("/chats/{platform}/{user_id}/messages/{id}", crm.DeleteMessage(log, handler))
+				r.Post("/chats/{platform}/{user_id}/messages/{id}/reaction", crm.ReactToMessage(log, handler))
 				r.Post("/chats/{platform}/{user_id}/schedule", crm.ScheduleMessage(log, handler))
 				r.Get("/chats/{platform}/{user_id}/scheduled", crm.ListScheduled(log, handler))
 				r.Put("/scheduled/{id}", crm.UpdateScheduled(log, handler))

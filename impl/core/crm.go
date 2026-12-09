@@ -74,15 +74,18 @@ func (c *Core) GetActiveChats(username string) ([]entity.ChatSummary, error) {
 	return summaries, nil
 }
 
-// HandleMarkRead persists a read receipt and broadcasts it via WebSocket.
+// HandleMarkRead persists a read receipt and broadcasts it via WebSocket. A Telegram
+// Business chat is then also marked read in Telegram for the account, in the background.
 func (c *Core) HandleMarkRead(username, platform, userID, channel string) error {
-	if err := c.repo.UpsertReadReceipt(username, platform, userID, channel, time.Now()); err != nil {
+	readAt := time.Now()
+	if err := c.repo.UpsertReadReceipt(username, platform, userID, channel, readAt); err != nil {
 		return err
 	}
 
 	if c.wsHub != nil {
 		c.wsHub.BroadcastReadReceipt(username, platform, userID, channel)
 	}
+	c.startBusinessReadSync(platform, userID, channel, readAt)
 
 	return nil
 }

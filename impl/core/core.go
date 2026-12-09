@@ -67,6 +67,8 @@ type Repository interface {
 	GetChatMessageByTgID(platform, userID, channel string, tgMessageID int64) (*entity.ChatMessage, error)
 	EditCrmChatMessage(id primitive.ObjectID, text string, mentions []entity.Mention, operatorID string, editedAt time.Time) (*entity.ChatMessage, error)
 	MarkChatMessageDeleted(id primitive.ObjectID, operatorID string, deletedAt time.Time) (*entity.ChatMessage, error)
+	SetChatMessageReactions(id primitive.ObjectID, reactions []entity.Reaction) (*entity.ChatMessage, error)
+	LatestIncomingTgMessageID(platform, userID, channel string, before time.Time) (int64, error)
 
 	InsertScheduledMessage(msg entity.ScheduledMessage) error
 	GetScheduledMessage(id primitive.ObjectID) (*entity.ScheduledMessage, error)

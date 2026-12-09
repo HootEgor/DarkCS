@@ -36,6 +36,7 @@ type Core interface {
 	ListScheduledMessages(platform, userID, channel string) ([]entity.ScheduledMessage, error)
 	UpdateScheduledMessage(id, operatorID string, text *string, mentions []entity.Mention, sendAt *time.Time) (*entity.ScheduledMessage, error)
 	CancelScheduledMessage(id, operatorID string) (*entity.ScheduledMessage, error)
+	ReactToCrmMessage(platform, userID, channel, messageID, emoji, operatorID, authorName string) (*entity.ChatMessage, error)
 	FileSigningSecret() string
 	IssueWsTicket(username string) (string, error)
 	ListBusinessAccounts() ([]entity.BusinessConnection, error)
@@ -374,13 +375,16 @@ var crmErrorStatus = map[string]int{
 	entity.ErrEditNotSupported.Code:   http.StatusUnprocessableEntity,
 	entity.ErrMessageNotEditable.Code: http.StatusForbidden,
 	// A reply that quotes a message the chat does not have, or quotes on Instagram/WhatsApp.
-	entity.ErrReplyNotSupported.Code:   http.StatusBadRequest,
-	entity.ErrReplyTargetNotFound.Code: http.StatusBadRequest,
-	entity.ErrSendAtInvalid.Code:       http.StatusBadRequest,
-	entity.ErrOperatorRequired.Code:    http.StatusBadRequest,
-	entity.ErrScheduledNotFound.Code:   http.StatusNotFound,
-	entity.ErrScheduledNotAuthor.Code:  http.StatusForbidden,
-	entity.ErrScheduledNotPending.Code: http.StatusConflict,
+	entity.ErrReplyNotSupported.Code:    http.StatusBadRequest,
+	entity.ErrReplyTargetNotFound.Code:  http.StatusBadRequest,
+	entity.ErrSendAtInvalid.Code:        http.StatusBadRequest,
+	entity.ErrOperatorRequired.Code:     http.StatusBadRequest,
+	entity.ErrScheduledNotFound.Code:    http.StatusNotFound,
+	entity.ErrScheduledNotAuthor.Code:   http.StatusForbidden,
+	entity.ErrScheduledNotPending.Code:  http.StatusConflict,
+	entity.ErrReactionInvalid.Code:      http.StatusBadRequest,
+	entity.ErrReactionNotAllowed.Code:   http.StatusUnprocessableEntity,
+	entity.ErrReactionNotSupported.Code: http.StatusUnprocessableEntity,
 }
 
 // isTelegramChat reports whether platform is a Telegram chat (bot, business, group):

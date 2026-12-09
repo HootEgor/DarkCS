@@ -16,7 +16,7 @@ type ClientMessageHandler interface {
 
 // Event represents a WebSocket event sent to CRM clients.
 type Event struct {
-	Type string      `json:"type"` // "new_message", "message_edited", "message_deleted", "messages_deleted", "typing", "read_receipt", "history_imported", "group_updated", "scheduled_created", "scheduled_updated", "scheduled_deleted"
+	Type string      `json:"type"` // "new_message", "message_edited", "message_deleted", "messages_deleted", "typing", "read_receipt", "history_imported", "group_updated", "scheduled_created", "scheduled_updated", "scheduled_deleted", "message_reaction"
 	Data interface{} `json:"data"`
 }
 
@@ -240,6 +240,15 @@ const (
 func (h *Hub) BroadcastScheduled(eventType string, msg entity.ScheduledMessage) {
 	h.broadcast <- &Event{
 		Type: eventType,
+		Data: msg,
+	}
+}
+
+// BroadcastMessageReaction sends the message after our reaction on it was set or removed
+// through the CRM (reactions holds the current one, absent when removed).
+func (h *Hub) BroadcastMessageReaction(msg entity.ChatMessage) {
+	h.broadcast <- &Event{
+		Type: "message_reaction",
 		Data: msg,
 	}
 }

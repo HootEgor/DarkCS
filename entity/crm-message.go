@@ -126,3 +126,16 @@ func NormalizeAuthorName(name string) string {
 	}
 	return name
 }
+
+// Refusals of POST /crm/chats/{platform}/{user_id}/messages/{id}/reaction.
+var (
+	// ErrReactionBusiness: the Bot API's setMessageReaction has no business_connection_id,
+	// so the bot cannot react on behalf of a Telegram Business account.
+	ErrReactionBusiness = &CrmError{"reaction_business_unavailable", "Реакції недоступні в чатах Telegram Business (reactions are not available in Telegram Business chats)"}
+	// ErrReactionNotSupported: Instagram and WhatsApp reactions are not implemented.
+	ErrReactionNotSupported = &CrmError{"reaction_not_supported", "Реакції доступні лише в чатах Telegram-бота та груп"}
+	// ErrReactionNotAllowed: only incoming (client or group member) messages take a reaction.
+	ErrReactionNotAllowed = &CrmError{"reaction_not_allowed", "Реакцію можна поставити лише на повідомлення клієнта"}
+	// ErrReactionInvalid: Telegram refused the emoji (only its standard reaction set is allowed).
+	ErrReactionInvalid = &CrmError{"reaction_invalid", "Telegram не приймає цю реакцію: доступні лише стандартні емодзі реакцій Telegram"}
+)
