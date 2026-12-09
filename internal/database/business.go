@@ -121,6 +121,18 @@ func (m *MongoDB) InsertImportedMessages(msgs []entity.ChatMessage) (int, error)
 		stampInserted(&msgs[i])
 		docs[i] = msgs[i]
 	}
+	// Imported history changes the counts of its chats (and the last message when it is
+	// newer), so their summaries are recomputed after the insert, whatever its outcome.
+	defer func() {
+		seen := make(map[string]bool)
+		for _, msg := range msgs {
+			key := entity.ChatKey(msg.Platform, msg.UserID, msg.Channel)
+			if !seen[key] {
+				seen[key] = true
+				m.refreshChatSummary(msg.Platform, msg.UserID, msg.Channel)
+			}
+		}
+	}()
 
 	res, err := m.collection(chatMessagesCollection).InsertMany(m.ctx, docs, options.InsertMany().SetOrdered(false))
 	inserted := 0

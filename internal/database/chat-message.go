@@ -59,8 +59,11 @@ func (m *MongoDB) SaveChatMessage(msg entity.ChatMessage) error {
 	}
 
 	if keepsFullHistory(msg.Platform) {
+		m.addToChatSummary(msg)
 		return nil
 	}
+	// Trimming may remove incoming messages, so the summary is recomputed after it.
+	defer m.refreshChatSummary(msg.Platform, msg.UserID, msg.Channel)
 
 	// Trim to 100 messages per chat
 	filter := bson.D{{"platform", msg.Platform}, {"user_id", msg.UserID}, channelFilter(msg.Channel)}
@@ -171,6 +174,12 @@ func (m *MongoDB) ListMessagesSince(ctx context.Context, since time.Time, afterI
 
 // GetActiveChats returns chat summaries with last message info (without unread counts).
 func (m *MongoDB) GetActiveChats() ([]entity.ChatSummary, error) {
+	// The stored summaries are one document per chat; the aggregation below reads every
+	// message and only serves until the startup rebuild has filled them.
+	if m.ChatSummariesReady() {
+		return m.listChatSummaries()
+	}
+
 	connection, err := m.connect()
 	if err != nil {
 		return nil, err
@@ -395,6 +404,8 @@ func (m *MongoDB) EditCrmChatMessage(id primitive.ObjectID, text string, mention
 	if err != nil {
 		return nil, m.findError(err)
 	}
+	// The edited message may be the chat's last one, whose text the chat list shows.
+	m.refreshChatSummary(msg.Platform, msg.UserID, msg.Channel)
 	return &msg, nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"go.mongodb.org/mongo-driver/mongo/options"
 	"go.mongodb.org/mongo-driver/mongo/readpref"
 	"log/slog"
+	"sync/atomic"
 	"time"
 )
 
@@ -38,6 +39,11 @@ type MongoDB struct {
 	client   *mongo.Client
 	database string
 	log      *slog.Logger
+
+	// summariesReady is set once the startup rebuild of chat summaries has finished;
+	// summaryVersion moves on every summary change (see chat-summary.go).
+	summariesReady atomic.Bool
+	summaryVersion atomic.Int64
 }
 
 // Client-level limits. No client-wide operation Timeout is set because it would also cap

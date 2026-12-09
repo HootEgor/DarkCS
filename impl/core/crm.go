@@ -18,10 +18,13 @@ import (
 // GetActiveChats returns the list of active chats from MongoDB, enriched with user names
 // and per-user unread counts based on read receipts.
 func (c *Core) GetActiveChats(username string) ([]entity.ChatSummary, error) {
-	summaries, err := c.repo.GetActiveChats()
+	named, fromSummaries, err := c.namedChats()
 	if err != nil {
 		return nil, err
 	}
+	// The named list may be the shared cache: unread is per user, so it goes on a copy.
+	summaries := make([]entity.ChatSummary, len(named))
+	copy(summaries, named)
 
 	// Build read receipts map for this CRM user
 	receiptMap := make(map[string]time.Time)
@@ -40,11 +43,76 @@ func (c *Core) GetActiveChats(username string) ([]entity.ChatSummary, error) {
 	}
 
 	// Count unread messages per chat
-	unreadMap, err := c.repo.CountUnreadPerChat(receiptMap)
+	var unreadMap map[string]int
+	if fromSummaries {
+		unreadMap, err = c.unreadFromSummaries(summaries, receiptMap)
+	} else {
+		unreadMap, err = c.repo.CountUnreadPerChat(receiptMap)
+	}
 	if err != nil {
 		c.log.Error("failed to count unread messages", slog.String("error", err.Error()))
 	}
+	for i := range summaries {
+		s := &summaries[i]
+		if unreadMap != nil {
+			s.Unread = unreadMap[entity.ChatKey(s.Platform, s.UserID, s.Channel)]
+		}
+	}
 
+	return summaries, nil
+}
+
+// unreadFromSummaries counts unread messages from the stored summaries: a chat without a
+// read receipt counts all its incoming messages, a chat whose last incoming message is
+// not after the receipt has none, and only the rest are counted in the database.
+func (c *Core) unreadFromSummaries(summaries []entity.ChatSummary, receipts map[string]time.Time) (map[string]int, error) {
+	unread := make(map[string]int, len(summaries))
+	toCount := make(map[string]time.Time)
+	for _, s := range summaries {
+		key := entity.ChatKey(s.Platform, s.UserID, s.Channel)
+		readAt, hasReceipt := receipts[key]
+		switch {
+		case !hasReceipt:
+			unread[key] = s.IncomingCount
+		case s.LastIncomingAt != nil && s.LastIncomingAt.After(readAt):
+			toCount[key] = readAt
+		}
+	}
+	counts, err := c.repo.CountIncomingSince(toCount)
+	if err != nil {
+		return unread, err
+	}
+	for key, n := range counts {
+		unread[key] = n
+	}
+	return unread, nil
+}
+
+// namedChats returns the chat list with names, without unread counts, and whether it
+// was read from the stored summaries. A list built from the summaries is cached until a
+// summary changes or chatListTTL passes (names can change without a message).
+func (c *Core) namedChats() ([]entity.ChatSummary, bool, error) {
+	ready := c.repo.ChatSummariesReady()
+	version := c.repo.ChatListVersion()
+	if ready {
+		if list, ok := c.chatList.get(version); ok {
+			return list, true, nil
+		}
+	}
+
+	summaries, err := c.repo.GetActiveChats()
+	if err != nil {
+		return nil, false, err
+	}
+	c.nameChats(summaries)
+	if ready {
+		c.chatList.put(version, summaries)
+	}
+	return summaries, ready, nil
+}
+
+// nameChats fills the display names, contact keys and channel names of a chat list.
+func (c *Core) nameChats(summaries []entity.ChatSummary) {
 	channelNames := c.businessChannelNames()
 	groupTitles, topicNames := c.groupNames()
 	users := c.loadChatUsers(summaries)
@@ -52,9 +120,6 @@ func (c *Core) GetActiveChats(username string) ([]entity.ChatSummary, error) {
 	for i := range summaries {
 		s := &summaries[i]
 		key := entity.ChatKey(s.Platform, s.UserID, s.Channel)
-		if unreadMap != nil {
-			s.Unread = unreadMap[key]
-		}
 
 		if s.Platform == entity.PlatformTelegramGroup {
 			// Names come from the preloaded maps instead of a lookup per chat.
@@ -75,8 +140,6 @@ func (c *Core) GetActiveChats(username string) ([]entity.ChatSummary, error) {
 			s.ChannelName = channelNames[s.Channel]
 		}
 	}
-
-	return summaries, nil
 }
 
 // HandleMarkRead persists a read receipt and broadcasts it via WebSocket. A Telegram

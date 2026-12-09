@@ -183,4 +183,8 @@ type ChatSummary struct {
 	LastMessage   string    `json:"last_message" bson:"last_message"`
 	LastTime      time.Time `json:"last_time" bson:"last_time"`
 	Unread        int       `json:"unread" bson:"unread"`
+	// LastIncomingAt and IncomingCount come from the stored chat summary and let the
+	// unread count skip chats with nothing new; they are not sent to the CRM.
+	LastIncomingAt *time.Time `json:"-" bson:"last_incoming_at,omitempty"`
+	IncomingCount  int        `json:"-" bson:"incoming_count"`
 }

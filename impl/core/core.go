@@ -28,6 +28,10 @@ type Repository interface {
 	ListMessagesSince(ctx context.Context, since time.Time, afterID primitive.ObjectID, platforms []string, limit int) ([]entity.ChatMessage, error)
 	GetActiveChats() ([]entity.ChatSummary, error)
 	CountUnreadPerChat(receipts map[string]time.Time) (map[string]int, error)
+	CountIncomingSince(since map[string]time.Time) (map[string]int, error)
+	ChatSummariesReady() bool
+	ChatListVersion() int64
+	RebuildChatSummaries() error
 	EnsureIndexes() error
 	Ping(ctx context.Context) error
 
@@ -181,6 +185,7 @@ type ZohoFunctionsService interface {
 }
 
 type Core struct {
+	chatList      chatListCache
 	repo          Repository
 	ms            MessageService
 	ps            ProductService
@@ -341,6 +346,17 @@ func (c *Core) Init() {
 	if err := c.repo.EnsureIndexes(); err != nil {
 		c.log.Error("failed to ensure indexes (duplicates? run cmd/dedupe-users)", sl.Err(err))
 	}
+
+	// The chat list reads stored per-chat summaries; until this finishes it falls back to
+	// grouping the whole message history, so it runs in the background.
+	safego.Go(c.log, "chat summary rebuild", func() {
+		started := time.Now()
+		if err := c.repo.RebuildChatSummaries(); err != nil {
+			c.log.Error("chat summary rebuild failed; the chat list keeps the slow path", sl.Err(err))
+			return
+		}
+		c.log.Info("chat summaries rebuilt", slog.Duration("took", time.Since(started)))
+	})
 }
 
 // Health reports whether the database is reachable. With mongo disabled there is

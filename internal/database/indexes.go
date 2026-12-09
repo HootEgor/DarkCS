@@ -113,6 +113,11 @@ var indexSpecs = []indexSpec{
 		plain(bson.D{{"status", 1}, {"send_at", 1}}),
 		plain(bson.D{{"platform", 1}, {"user_id", 1}, {"channel", 1}, {"status", 1}, {"send_at", 1}}),
 	}},
+	// One summary per chat; the CRM chat list reads them newest first.
+	{chatSummariesCollection, []mongo.IndexModel{
+		unique(bson.D{{"platform", 1}, {"user_id", 1}, {"channel", 1}}),
+		plain(bson.D{{"last_time", -1}}),
+	}},
 }
 
 // droppedIndexes are indexes from earlier versions that conflict with the current set.

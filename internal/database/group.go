@@ -258,6 +258,7 @@ func (m *MongoDB) MigrateTelegramGroup(oldChatID, newChatID int64) error {
 	); err != nil {
 		return fmt.Errorf("mongodb migrate group messages: %w", err)
 	}
+	m.moveGroupSummaries(oldID, newID)
 	if _, err := m.collection(readReceiptsCollection).UpdateMany(m.ctx,
 		bson.D{{"platform", entity.PlatformTelegramGroup}, {"user_id", oldID}},
 		bson.D{{"$set", bson.D{{"user_id", newID}}}},
