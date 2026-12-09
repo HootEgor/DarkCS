@@ -68,6 +68,15 @@ type Repository interface {
 	EditCrmChatMessage(id primitive.ObjectID, text string, mentions []entity.Mention, operatorID string, editedAt time.Time) (*entity.ChatMessage, error)
 	MarkChatMessageDeleted(id primitive.ObjectID, operatorID string, deletedAt time.Time) (*entity.ChatMessage, error)
 
+	InsertScheduledMessage(msg entity.ScheduledMessage) error
+	GetScheduledMessage(id primitive.ObjectID) (*entity.ScheduledMessage, error)
+	ListPendingScheduledMessages(platform, userID, channel string) ([]entity.ScheduledMessage, error)
+	UpdatePendingScheduledMessage(id primitive.ObjectID, text string, mentions []entity.Mention, sendAt time.Time) (*entity.ScheduledMessage, error)
+	CancelPendingScheduledMessage(id primitive.ObjectID) (*entity.ScheduledMessage, error)
+	ClaimDueScheduledMessage(now time.Time) (*entity.ScheduledMessage, error)
+	FinishScheduledMessage(id primitive.ObjectID, status, errText, sentMessageID string) (*entity.ScheduledMessage, error)
+	ResetStaleScheduledMessages(olderThan time.Time) (int64, error)
+
 	GetEarliestLiveMessageTime(platform, userID, channel string) (*time.Time, error)
 	InsertImportedMessages(msgs []entity.ChatMessage) (int, error)
 	SaveHistoryImport(rec entity.ChatHistoryImport) error

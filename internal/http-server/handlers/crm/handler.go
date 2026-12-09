@@ -32,6 +32,10 @@ type Core interface {
 	DownloadFile(fileID primitive.ObjectID) (filename, mimeType string, reader io.ReadCloser, err error)
 	UploadFile(filename string, reader io.Reader, meta entity.FileMetadata) (primitive.ObjectID, int64, error)
 	SendCrmFiles(platform, userID, channel, caption, operatorID, authorName string, attachments []entity.Attachment, replyTo string) (*entity.ChatMessage, error)
+	ScheduleCrmMessage(platform, userID, channel, text, operatorID, authorName string, mentions []entity.Mention, replyTo string, sendAt time.Time) (*entity.ScheduledMessage, error)
+	ListScheduledMessages(platform, userID, channel string) ([]entity.ScheduledMessage, error)
+	UpdateScheduledMessage(id, operatorID string, text *string, mentions []entity.Mention, sendAt *time.Time) (*entity.ScheduledMessage, error)
+	CancelScheduledMessage(id, operatorID string) (*entity.ScheduledMessage, error)
 	FileSigningSecret() string
 	IssueWsTicket(username string) (string, error)
 	ListBusinessAccounts() ([]entity.BusinessConnection, error)
@@ -372,6 +376,11 @@ var crmErrorStatus = map[string]int{
 	// A reply that quotes a message the chat does not have, or quotes on Instagram/WhatsApp.
 	entity.ErrReplyNotSupported.Code:   http.StatusBadRequest,
 	entity.ErrReplyTargetNotFound.Code: http.StatusBadRequest,
+	entity.ErrSendAtInvalid.Code:       http.StatusBadRequest,
+	entity.ErrOperatorRequired.Code:    http.StatusBadRequest,
+	entity.ErrScheduledNotFound.Code:   http.StatusNotFound,
+	entity.ErrScheduledNotAuthor.Code:  http.StatusForbidden,
+	entity.ErrScheduledNotPending.Code: http.StatusConflict,
 }
 
 // isTelegramChat reports whether platform is a Telegram chat (bot, business, group):

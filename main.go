@@ -327,6 +327,9 @@ func main() {
 		lg.Info("whatsapp bot initialized")
 	}
 
+	// Scheduled CRM replies go out through the messengers set above.
+	handler.StartScheduledMessages(ctx)
+
 	// *** blocking start with http server ***
 	var apiOpts []api.Option
 	if instaBot != nil {

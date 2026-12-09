@@ -108,6 +108,11 @@ var indexSpecs = []indexSpec{
 	{groupMembersCollection, []mongo.IndexModel{
 		unique(bson.D{{"chat_id", 1}, {"user_id", 1}}),
 	}},
+	// The scheduled message worker claims by status + send_at; the CRM lists one chat's pending ones.
+	{scheduledMessagesCollection, []mongo.IndexModel{
+		plain(bson.D{{"status", 1}, {"send_at", 1}}),
+		plain(bson.D{{"platform", 1}, {"user_id", 1}, {"channel", 1}, {"status", 1}, {"send_at", 1}}),
+	}},
 }
 
 // droppedIndexes are indexes from earlier versions that conflict with the current set.

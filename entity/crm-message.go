@@ -56,6 +56,18 @@ var (
 	ErrReplyTargetNotFound = &CrmError{"reply_target_not_found", "Повідомлення, на яке ви відповідаєте, не знайдено в цьому чаті"}
 )
 
+// Refusals of scheduled messages (/crm/chats/{platform}/{user_id}/schedule, /crm/scheduled/{id}).
+var (
+	ErrSendAtInvalid = &CrmError{"invalid_send_at", "Час надсилання має бути щонайменше через 1 хвилину і не пізніше ніж через 365 днів"}
+	// ErrOperatorRequired: a scheduled message is changed only by its author, who is known
+	// by X-Operator-Id, so scheduling without the header is refused.
+	ErrOperatorRequired   = &CrmError{"operator_required", "Не вказано оператора (заголовок X-Operator-Id)"}
+	ErrScheduledNotFound  = &CrmError{"scheduled_not_found", "Заплановане повідомлення не знайдено"}
+	ErrScheduledNotAuthor = &CrmError{"scheduled_not_author", "Змінити чи скасувати заплановане повідомлення може лише його автор"}
+	// ErrScheduledNotPending: the message is being sent, was sent, failed or was canceled.
+	ErrScheduledNotPending = &CrmError{"scheduled_not_pending", "Повідомлення вже надсилається, надіслане або скасоване"}
+)
+
 // IsCrmError reports whether err wraps a CrmError and returns it.
 func IsCrmError(err error) (*CrmError, bool) {
 	var ce *CrmError

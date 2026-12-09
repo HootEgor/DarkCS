@@ -16,7 +16,7 @@ type ClientMessageHandler interface {
 
 // Event represents a WebSocket event sent to CRM clients.
 type Event struct {
-	Type string      `json:"type"` // "new_message", "message_edited", "message_deleted", "messages_deleted", "typing", "read_receipt", "history_imported", "group_updated"
+	Type string      `json:"type"` // "new_message", "message_edited", "message_deleted", "messages_deleted", "typing", "read_receipt", "history_imported", "group_updated", "scheduled_created", "scheduled_updated", "scheduled_deleted"
 	Data interface{} `json:"data"`
 }
 
@@ -223,5 +223,23 @@ func (h *Hub) HandleClientMessage(username string, raw []byte) {
 				)
 			}
 		}
+	}
+}
+
+// Scheduled message events: the payload is the ScheduledMessage as stored.
+// scheduled_created / scheduled_updated (edited, or failed with status "failed" and
+// error) / scheduled_deleted (canceled, or sent: the new_message of the chat message
+// comes first).
+const (
+	EventScheduledCreated = "scheduled_created"
+	EventScheduledUpdated = "scheduled_updated"
+	EventScheduledDeleted = "scheduled_deleted"
+)
+
+// BroadcastScheduled sends a scheduled message event (EventScheduled*) to all connected CRM clients.
+func (h *Hub) BroadcastScheduled(eventType string, msg entity.ScheduledMessage) {
+	h.broadcast <- &Event{
+		Type: eventType,
+		Data: msg,
 	}
 }
