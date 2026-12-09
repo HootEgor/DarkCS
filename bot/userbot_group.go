@@ -258,6 +258,7 @@ func (b *UserBot) handleGroupMessage(_ *tgbotapi.Bot, ctx *ext.Context) error {
 		CreatedAt:   time.Unix(msg.Date, 0),
 	}
 	base.AuthorID, base.AuthorName, base.AuthorUsername = messageAuthor(msg)
+	base.ReplyTo = telegramReplyRef(msg, b.sentByUs)
 
 	if fileID, filename := messageMedia(msg); fileID != "" {
 		base.Text = msg.Caption

@@ -416,3 +416,23 @@ func (m *MongoDB) MarkChatMessageDeleted(id primitive.ObjectID, operatorID strin
 	}
 	return &msg, nil
 }
+
+// GetChatMessageByTgID returns the stored message of a chat with the Telegram id, also
+// matching any part of a CRM reply sent as several Telegram messages, or nil when there
+// is none. Incoming Telegram replies are matched to their targets with it.
+func (m *MongoDB) GetChatMessageByTgID(platform, userID, channel string, tgMessageID int64) (*entity.ChatMessage, error) {
+	filter := bson.D{
+		{"platform", platform},
+		{"user_id", userID},
+		channelFilter(channel),
+		{"$or", bson.A{
+			bson.D{{"tg_message_id", tgMessageID}},
+			bson.D{{"tg_message_ids", tgMessageID}},
+		}},
+	}
+	var msg entity.ChatMessage
+	if err := m.collection(chatMessagesCollection).FindOne(m.ctx, filter).Decode(&msg); err != nil {
+		return nil, m.findError(err)
+	}
+	return &msg, nil
+}

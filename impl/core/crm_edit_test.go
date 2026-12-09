@@ -140,7 +140,7 @@ func TestSendCrmMessageSigned(t *testing.T) {
 	repo, m := newEditRepo(), &editMessenger{}
 	c := newEditCore(repo, m)
 
-	msg, err := c.SendCrmMessage(entity.PlatformTelegram, "42", "", "a < b", "op-1", " Олена\nК. ", nil)
+	msg, err := c.SendCrmMessage(entity.PlatformTelegram, "42", "", "a < b", "op-1", " Олена\nК. ", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestSendCrmMessageSigned(t *testing.T) {
 func TestSendCrmMessageUnsignedUnchanged(t *testing.T) {
 	m := &editMessenger{}
 	c := newEditCore(newEditRepo(), m)
-	if _, err := c.SendCrmMessage(entity.PlatformTelegram, "42", "", "<b>hi</b>", "", "", nil); err != nil {
+	if _, err := c.SendCrmMessage(entity.PlatformTelegram, "42", "", "<b>hi</b>", "", "", nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if m.sentText != "<b>hi</b>" {
@@ -171,7 +171,7 @@ func TestSendCrmFilesSignsCaption(t *testing.T) {
 	m := &editMessenger{}
 	repo := &fileRepo{editRepo: newEditRepo()}
 	c := newEditCore(repo, m)
-	msg, err := c.SendCrmFiles(entity.PlatformTelegram, "42", "", "", "", "Олена", []entity.Attachment{{FileID: primitive.NewObjectID(), Filename: "a.pdf"}})
+	msg, err := c.SendCrmFiles(entity.PlatformTelegram, "42", "", "", "", "Олена", []entity.Attachment{{FileID: primitive.NewObjectID(), Filename: "a.pdf"}}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

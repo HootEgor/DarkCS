@@ -76,13 +76,77 @@ type ChatMessage struct {
 	OperatorID string `json:"operator_id,omitempty" bson:"operator_id,omitempty"`
 	// Mentions are the member mentions of a CRM reply to a Telegram group (offsets in
 	// UTF-16 code units of Text), so the CRM can render them as links.
-	Mentions      []Mention `json:"mentions,omitempty" bson:"mentions,omitempty"`
-	UserName      string    `json:"user_name,omitempty" bson:"-"`
-	MessengerName string    `json:"messenger_name,omitempty" bson:"-"`
-	ContactKey    string    `json:"contact_key,omitempty" bson:"-"`
+	Mentions []Mention `json:"mentions,omitempty" bson:"mentions,omitempty"`
+	// ReplyTo is the message this one answers with a quote (Telegram platforms only): set
+	// on CRM replies sent with reply_to and on incoming Telegram replies.
+	ReplyTo *ReplyRef `json:"reply_to,omitempty" bson:"reply_to,omitempty"`
+	// Reactions are the reactions our side put on the message through the CRM (incoming
+	// bot and group messages only). Telegram lets a bot set one reaction per message, so
+	// there is at most one entry; reactions of the client are not mirrored.
+	Reactions     []Reaction `json:"reactions,omitempty" bson:"reactions,omitempty"`
+	UserName      string     `json:"user_name,omitempty" bson:"-"`
+	MessengerName string     `json:"messenger_name,omitempty" bson:"-"`
+	ContactKey    string     `json:"contact_key,omitempty" bson:"-"`
 	// UserPhone is the phone a registered user shared with the bot; filled only on the
 	// incremental feed (GET /crm/messages), where consumers match people by it.
 	UserPhone string `json:"user_phone,omitempty" bson:"-"`
+}
+
+// ReplyPreviewLength caps ReplyRef.Text (runes): the CRM shows a one-line quote, the
+// full target is reachable by its id.
+const ReplyPreviewLength = 200
+
+// ReplyRef describes the quoted message of a reply. ID is the CRM id (hex) of the stored
+// target; it is empty when the target is not stored (an incoming reply to a message we
+// never saw), and then Text comes from Telegram's copy of the target. Sender is "user"
+// for the client's (or a group member's) messages and "manager" for our side (managers,
+// the business account owner, the bot). The snapshot is not updated when the target is
+// edited later.
+type ReplyRef struct {
+	ID         string `json:"id" bson:"id,omitempty"`
+	Text       string `json:"text" bson:"text,omitempty"`
+	Sender     string `json:"sender" bson:"sender,omitempty"`
+	AuthorName string `json:"author_name" bson:"author_name,omitempty"`
+	// TgMessageID is the Telegram id of the target; it is how incoming replies are matched
+	// to stored messages and is not part of the CRM contract.
+	TgMessageID int64 `json:"-" bson:"tg_message_id,omitempty"`
+}
+
+// NewReplyRef builds the quote of a stored message: its text cut to ReplyPreviewLength
+// runes, or the first attachment's file name when it has no text.
+func NewReplyRef(target *ChatMessage) *ReplyRef {
+	sender := "manager"
+	if target.Sender == "user" {
+		sender = "user"
+	}
+	text := target.Text
+	if text == "" && len(target.Attachments) > 0 {
+		text = target.Attachments[0].Filename
+	}
+	return &ReplyRef{
+		ID:          target.ID.Hex(),
+		Text:        ReplyPreview(text),
+		Sender:      sender,
+		AuthorName:  target.AuthorName,
+		TgMessageID: target.TgMessageID,
+	}
+}
+
+// ReplyPreview cuts text to ReplyPreviewLength runes.
+func ReplyPreview(text string) string {
+	if r := []rune(text); len(r) > ReplyPreviewLength {
+		return string(r[:ReplyPreviewLength])
+	}
+	return text
+}
+
+// Reaction is an emoji reaction our side put on a message through the CRM. OperatorID is
+// the X-Operator-Id of the manager, AuthorName the name the CRM sent with it.
+type Reaction struct {
+	Emoji      string    `json:"emoji" bson:"emoji"`
+	OperatorID string    `json:"operator_id,omitempty" bson:"operator_id,omitempty"`
+	AuthorName string    `json:"author_name,omitempty" bson:"author_name,omitempty"`
+	At         time.Time `json:"at" bson:"at"`
 }
 
 // ChatKey returns the unique "platform:user_id[:channel]" key of a chat. Legacy chats

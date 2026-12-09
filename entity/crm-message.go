@@ -48,6 +48,14 @@ var (
 	ErrTgMessageGone = &CrmError{"tg_message_not_found", "Повідомлення вже немає в Telegram"}
 )
 
+// Refusals of replies with a quote (reply_to on send and schedule).
+var (
+	// ErrReplyNotSupported: Instagram and WhatsApp replies cannot quote a message.
+	ErrReplyNotSupported = &CrmError{"reply_not_supported", "Відповідь із цитатою доступна лише в чатах Telegram"}
+	// ErrReplyTargetNotFound: reply_to is not a message of the addressed chat.
+	ErrReplyTargetNotFound = &CrmError{"reply_target_not_found", "Повідомлення, на яке ви відповідаєте, не знайдено в цьому чаті"}
+)
+
 // IsCrmError reports whether err wraps a CrmError and returns it.
 func IsCrmError(err error) (*CrmError, bool) {
 	var ce *CrmError

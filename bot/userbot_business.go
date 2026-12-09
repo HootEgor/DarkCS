@@ -259,6 +259,9 @@ func (b *UserBot) handleBusinessMessage(_ *tgbotapi.Bot, ctx *ext.Context) error
 		TgMessageID: msg.MessageId,
 		CreatedAt:   time.Unix(msg.Date, 0),
 	}
+	base.ReplyTo = telegramReplyRef(msg, func(t *tgbotapi.Message) bool {
+		return t.SenderBusinessBot != nil || (t.From != nil && t.From.Id == conn.OwnerUserID)
+	})
 
 	if fileID, filename := messageMedia(msg); fileID != "" {
 		base.Text = msg.Caption
@@ -317,4 +320,35 @@ func relayPlaceholder(msg *tgbotapi.Message) string {
 		return "[Опитування] " + msg.Poll.Question
 	}
 	return "[Непідтримуваний тип повідомлення]"
+}
+
+// telegramReplyRef returns the quote of a Telegram reply as Telegram reports it, or nil
+// when msg is not a reply. The core replaces it with the stored target's snapshot when
+// it has the target (core.resolveReplyRef). ourSide tells whether the target was written
+// by our side (the bot, the business account owner), which the CRM shows as "manager".
+// In forum topics every message carries the topic's creation message as
+// reply_to_message; that is not a reply.
+func telegramReplyRef(msg *tgbotapi.Message, ourSide func(target *tgbotapi.Message) bool) *entity.ReplyRef {
+	target := msg.ReplyToMessage
+	if target == nil || target.ForumTopicCreated != nil {
+		return nil
+	}
+	text := target.Text
+	if text == "" {
+		text = target.Caption
+	}
+	if text == "" {
+		_, text = messageMedia(target)
+	}
+	sender := "user"
+	if ourSide(target) {
+		sender = "manager"
+	}
+	_, author, _ := messageAuthor(target)
+	return &entity.ReplyRef{
+		Text:        entity.ReplyPreview(text),
+		Sender:      sender,
+		AuthorName:  author,
+		TgMessageID: target.MessageId,
+	}
 }

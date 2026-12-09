@@ -37,6 +37,9 @@ type Messenger struct {
 	// threadID, when > 1, posts every message into that forum topic of a group. The
 	// General topic (1) and plain groups take no thread id.
 	threadID int64
+	// replyToID, when set, makes text, mention and file sends quote that Telegram message
+	// (CRM replies with reply_to). Only messengers made by WithReplyTo carry it.
+	replyToID int64
 }
 
 // NewMessenger creates a new Telegram Messenger.
@@ -54,6 +57,25 @@ func NewBusinessMessenger(api TelegramAPI, businessConnectionID string) *Messeng
 // the CRM to reply in group chats). threadID 0 or entity.GeneralTopicID means no topic.
 func NewGroupMessenger(api TelegramAPI, threadID int64) *Messenger {
 	return &Messenger{api: api, threadID: threadID}
+}
+
+// WithReplyTo returns a copy of the messenger whose sends reply to (quote) the Telegram
+// message messageID in the same chat; 0 returns a copy that does not reply. A long text
+// split into several messages quotes only in its first part. Telegram still sends the
+// message when the target is gone (allow_sending_without_reply), except in forum topics,
+// where Telegram ignores that flag.
+func (m *Messenger) WithReplyTo(messageID int64) chat.Messenger {
+	cp := *m
+	cp.replyToID = messageID
+	return &cp
+}
+
+// replyParameters returns the reply parameters of the next send, or nil.
+func (m *Messenger) replyParameters() *tgbotapi.ReplyParameters {
+	if m.replyToID == 0 {
+		return nil
+	}
+	return &tgbotapi.ReplyParameters{MessageId: m.replyToID, AllowSendingWithoutReply: true}
 }
 
 // topicID returns the message_thread_id to send with; 0 omits it.
@@ -112,6 +134,7 @@ func (m *Messenger) SendFileReturningID(chatID string, file chat.FileMessage) (i
 		MessageThreadId:      m.topicID(),
 		Caption:              file.Caption,
 		ProtectContent:       file.Protected,
+		ReplyParameters:      m.replyParameters(),
 		RequestOpts:          uploadRequestOpts,
 	}
 	if file.CaptionHTML {
@@ -153,17 +176,24 @@ func (m *Messenger) SendTextReturningIDs(chatID, text string) ([]int64, error) {
 		return nil, err
 	}
 	var ids []int64
+	sender := m
 	for _, chunk := range chat.SplitText(text, chat.TelegramTextLimit) {
 		var sent *tgbotapi.Message
-		sent, err = m.api.SendMessage(id, chunk, m.messageOpts(&tgbotapi.SendMessageOpts{ParseMode: "HTML"}))
+		sent, err = m.api.SendMessage(id, chunk, sender.messageOpts(&tgbotapi.SendMessageOpts{ParseMode: "HTML"}))
 		if isParseError(err) {
-			sent, err = m.api.SendMessage(id, chunk, m.messageOpts(nil))
+			sent, err = m.api.SendMessage(id, chunk, sender.messageOpts(nil))
 		}
 		if err != nil {
 			return ids, err
 		}
 		if sent != nil {
 			ids = append(ids, sent.MessageId)
+		}
+		if sender.replyToID != 0 {
+			// Only the first part of a split text quotes the target.
+			cp := *sender
+			cp.replyToID = 0
+			sender = &cp
 		}
 	}
 	return ids, nil
@@ -208,9 +238,10 @@ func textEntities(mentions []entity.Mention, boldLen int) []tgbotapi.MessageEnti
 	return entities
 }
 
-// messageOpts adds the business connection and forum topic to SendMessage options (nil allowed).
+// messageOpts adds the business connection, forum topic and reply target to SendMessage
+// options (nil allowed).
 func (m *Messenger) messageOpts(opts *tgbotapi.SendMessageOpts) *tgbotapi.SendMessageOpts {
-	if m.businessConnectionID == "" && m.topicID() == 0 {
+	if m.businessConnectionID == "" && m.topicID() == 0 && m.replyToID == 0 {
 		return opts
 	}
 	if opts == nil {
@@ -218,6 +249,7 @@ func (m *Messenger) messageOpts(opts *tgbotapi.SendMessageOpts) *tgbotapi.SendMe
 	}
 	opts.BusinessConnectionId = m.businessConnectionID
 	opts.MessageThreadId = m.topicID()
+	opts.ReplyParameters = m.replyParameters()
 	return opts
 }
 

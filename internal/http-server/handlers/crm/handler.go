@@ -26,12 +26,12 @@ type Core interface {
 	GetActiveChats(username string) ([]entity.ChatSummary, error)
 	GetChatMessages(platform, userID, channel string, limit, offset int) ([]entity.ChatMessage, error)
 	ListMessagesSince(ctx context.Context, since time.Time, afterID primitive.ObjectID, platforms []string, limit int) ([]entity.ChatMessage, error)
-	SendCrmMessage(platform, userID, channel, text, operatorID, authorName string, mentions []entity.Mention) (*entity.ChatMessage, error)
+	SendCrmMessage(platform, userID, channel, text, operatorID, authorName string, mentions []entity.Mention, replyTo string) (*entity.ChatMessage, error)
 	EditCrmMessage(platform, userID, channel, messageID, text, operatorID string, mentions []entity.Mention) (*entity.ChatMessage, error)
 	DeleteCrmMessage(platform, userID, channel, messageID, operatorID string) (*entity.ChatMessage, error)
 	DownloadFile(fileID primitive.ObjectID) (filename, mimeType string, reader io.ReadCloser, err error)
 	UploadFile(filename string, reader io.Reader, meta entity.FileMetadata) (primitive.ObjectID, int64, error)
-	SendCrmFiles(platform, userID, channel, caption, operatorID, authorName string, attachments []entity.Attachment) (*entity.ChatMessage, error)
+	SendCrmFiles(platform, userID, channel, caption, operatorID, authorName string, attachments []entity.Attachment, replyTo string) (*entity.ChatMessage, error)
 	FileSigningSecret() string
 	IssueWsTicket(username string) (string, error)
 	ListBusinessAccounts() ([]entity.BusinessConnection, error)
@@ -257,6 +257,8 @@ func GetMessages(log *slog.Logger, handler Core) http.HandlerFunc {
 // Body: {"text": "...", "author_name": "Олена", "mentions": [{"offset": 0, "length": 5, "user_id": 123}]};
 // author_name (optional) signs the message with a bold first line; mentions are optional
 // and only accepted for telegram_group chats (see docs/crm-telegram-groups.md).
+// reply_to (optional, Telegram chats only, else 400 reply_not_supported) is the id of a
+// message of the same chat to quote.
 func SendMessage(log *slog.Logger, handler Core) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		platform := chi.URLParam(r, "platform")
@@ -272,6 +274,7 @@ func SendMessage(log *slog.Logger, handler Core) http.HandlerFunc {
 			Text       string           `json:"text"`
 			AuthorName string           `json:"author_name"`
 			Mentions   []entity.Mention `json:"mentions"`
+			ReplyTo    string           `json:"reply_to"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Text == "" {
 			render.Status(r, http.StatusBadRequest)
@@ -279,7 +282,7 @@ func SendMessage(log *slog.Logger, handler Core) http.HandlerFunc {
 			return
 		}
 
-		msg, err := handler.SendCrmMessage(platform, userID, chatChannel(r), req.Text, operatorID(r), req.AuthorName, req.Mentions)
+		msg, err := handler.SendCrmMessage(platform, userID, chatChannel(r), req.Text, operatorID(r), req.AuthorName, req.Mentions, req.ReplyTo)
 		if err != nil {
 			if !renderKnownError(w, r, err) {
 				log.Error("failed to send CRM message",
@@ -366,6 +369,17 @@ var crmErrorStatus = map[string]int{
 	entity.ErrTextTooLong.Code:        http.StatusUnprocessableEntity,
 	entity.ErrEditNotSupported.Code:   http.StatusUnprocessableEntity,
 	entity.ErrMessageNotEditable.Code: http.StatusForbidden,
+	// A reply that quotes a message the chat does not have, or quotes on Instagram/WhatsApp.
+	entity.ErrReplyNotSupported.Code:   http.StatusBadRequest,
+	entity.ErrReplyTargetNotFound.Code: http.StatusBadRequest,
+}
+
+// isTelegramChat reports whether platform is a Telegram chat (bot, business, group):
+// the only chats where replies quote and reactions exist.
+func isTelegramChat(platform string) bool {
+	return platform == entity.PlatformTelegram ||
+		platform == entity.PlatformTelegramBusiness ||
+		platform == entity.PlatformTelegramGroup
 }
 
 // renderKnownError writes the response for errors whose text is meant for the manager and

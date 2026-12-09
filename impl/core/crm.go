@@ -285,7 +285,68 @@ type (
 	fileIDSender interface {
 		SendFileReturningID(chatID string, file chat.FileMessage) (int64, error)
 	}
+	// replyMessenger gives a copy of the messenger whose sends quote a Telegram message.
+	replyMessenger interface {
+		WithReplyTo(messageID int64) chat.Messenger
+	}
 )
+
+// replyTarget loads the message a CRM reply quotes (reply_to, a chat message id) and
+// checks it belongs to the addressed chat. Quoting exists on Telegram platforms only.
+func (c *Core) replyTarget(platform, userID, channel, replyTo string) (*entity.ChatMessage, error) {
+	if !isTelegramPlatform(platform) {
+		return nil, entity.ErrReplyNotSupported
+	}
+	id, err := primitive.ObjectIDFromHex(replyTo)
+	if err != nil {
+		return nil, entity.ErrReplyTargetNotFound
+	}
+	target, err := c.repo.GetChatMessage(id)
+	if err != nil {
+		return nil, fmt.Errorf("get reply target %s: %w", replyTo, err)
+	}
+	if target == nil || target.Platform != platform || target.UserID != userID || target.Channel != channel {
+		return nil, entity.ErrReplyTargetNotFound
+	}
+	return target, nil
+}
+
+// withReply returns messenger set to quote target in Telegram. A target without a
+// Telegram id (stored before ids were kept, imported, a bot DM message of the client
+// from before ids were stored) cannot be quoted there: the message goes out as a plain
+// one and only the CRM shows the quote.
+func withReply(messenger chat.Messenger, target *entity.ChatMessage) chat.Messenger {
+	if target == nil || target.TgMessageID == 0 {
+		return messenger
+	}
+	if r, ok := messenger.(replyMessenger); ok {
+		return r.WithReplyTo(target.TgMessageID)
+	}
+	return messenger
+}
+
+// validateCrmText checks the parts of a manager text message that do not depend on
+// sending: mentions (Telegram groups only, valid with and without the author line) and
+// the reply target. authorName must already be normalized. Returns the reply target (nil
+// without replyTo). Shared by immediate and scheduled sends.
+func (c *Core) validateCrmText(platform, userID, channel, text, authorName string, mentions []entity.Mention, replyTo string) (*entity.ChatMessage, error) {
+	if len(mentions) > 0 {
+		if platform != entity.PlatformTelegramGroup {
+			return nil, fmt.Errorf("%w: mentions are only supported in %s chats", entity.ErrInvalidMention, entity.PlatformTelegramGroup)
+		}
+		if err := entity.ValidateMentions(text, mentions); err != nil {
+			return nil, err
+		}
+		full, shifted, _ := entity.SignMentions(authorName, text, mentions)
+		if err := entity.ValidateMentions(full, shifted); err != nil {
+			return nil, err
+		}
+	}
+	if replyTo == "" {
+		return nil, nil
+	}
+	return c.replyTarget(platform, userID, channel, replyTo)
+}
 
 // isTelegramPlatform reports whether manager replies on platform are Telegram messages,
 // which keep their ids and can be edited and deleted through the CRM.
@@ -302,25 +363,20 @@ func isTelegramPlatform(platform string) bool {
 // platforms get it as a plain first line. Text is stored without the signature.
 // mentions (optional, Telegram groups only) turn spans of text into member mentions; a
 // message without them and without authorName is sent exactly as before.
-func (c *Core) SendCrmMessage(platform, userID, channel, text, operatorID, authorName string, mentions []entity.Mention) (*entity.ChatMessage, error) {
+// replyTo (optional, Telegram platforms only) is the CRM id of a message of the same chat
+// to quote; the stored message gets its ReplyTo snapshot.
+func (c *Core) SendCrmMessage(platform, userID, channel, text, operatorID, authorName string, mentions []entity.Mention, replyTo string) (*entity.ChatMessage, error) {
 	authorName = entity.NormalizeAuthorName(authorName)
-	if len(mentions) > 0 {
-		if platform != entity.PlatformTelegramGroup {
-			return nil, fmt.Errorf("%w: mentions are only supported in %s chats", entity.ErrInvalidMention, entity.PlatformTelegramGroup)
-		}
-		if err := entity.ValidateMentions(text, mentions); err != nil {
-			return nil, err
-		}
-		full, shifted, _ := entity.SignMentions(authorName, text, mentions)
-		if err := entity.ValidateMentions(full, shifted); err != nil {
-			return nil, err
-		}
+	target, err := c.validateCrmText(platform, userID, channel, text, authorName, mentions, replyTo)
+	if err != nil {
+		return nil, err
 	}
 
 	messenger, err := c.crmMessenger(platform, userID, channel)
 	if err != nil {
 		return nil, err
 	}
+	messenger = withReply(messenger, target)
 
 	// For all platforms, chatID == userID. Telegram replies keep their message ids so the
 	// CRM can edit/delete them and business/group ones match mirrored edits and imports.
@@ -371,6 +427,9 @@ func (c *Core) SendCrmMessage(platform, userID, channel, text, operatorID, autho
 		UpdatedAt:  now,
 		OperatorID: operatorID,
 		Mentions:   mentions,
+	}
+	if target != nil {
+		msg.ReplyTo = entity.NewReplyRef(target)
 	}
 	setTgIDs(&msg, tgIDs)
 
@@ -524,15 +583,24 @@ func (c *Core) DownloadFile(fileID primitive.ObjectID) (string, string, io.ReadC
 // It downloads each file from GridFS, sends it via the platform, then saves a single
 // ChatMessage carrying operatorID (the CRM operator behind the send; may be empty) and
 // returns it. The caption, signed with authorName when given (see SendCrmMessage), goes
-// with the first file only; a signature is sent even without a caption.
-func (c *Core) SendCrmFiles(platform, userID, channel, caption, operatorID, authorName string, attachments []entity.Attachment) (*entity.ChatMessage, error) {
+// with the first file only; a signature is sent even without a caption. replyTo
+// (optional, Telegram platforms only) quotes a message of the chat with the first file.
+func (c *Core) SendCrmFiles(platform, userID, channel, caption, operatorID, authorName string, attachments []entity.Attachment, replyTo string) (*entity.ChatMessage, error) {
 	authorName = entity.NormalizeAuthorName(authorName)
+	var target *entity.ChatMessage
+	if replyTo != "" {
+		var err error
+		if target, err = c.replyTarget(platform, userID, channel, replyTo); err != nil {
+			return nil, err
+		}
+	}
 	messenger, err := c.crmMessenger(platform, userID, channel)
 	if err != nil {
 		return nil, err
 	}
 	tg := isTelegramPlatform(platform)
-	idSender, _ := messenger.(fileIDSender)
+	// Only the first file quotes the target.
+	firstMessenger := withReply(messenger, target)
 
 	// Send caption only with the first file
 	fileCaption, captionHTML := caption, false
@@ -544,7 +612,12 @@ func (c *Core) SendCrmFiles(platform, userID, channel, caption, operatorID, auth
 		}
 	}
 	var tgIDs []int64
-	for _, att := range attachments {
+	for i, att := range attachments {
+		sender := messenger
+		if i == 0 {
+			sender = firstMessenger
+		}
+		idSender, _ := sender.(fileIDSender)
 		_, meta, reader, err := c.repo.DownloadFile(att.FileID)
 		if err != nil {
 			return nil, fmt.Errorf("download file %s: %w", att.FileID.Hex(), err)
@@ -571,7 +644,7 @@ func (c *Core) SendCrmFiles(platform, userID, channel, caption, operatorID, auth
 				tgIDs = append(tgIDs, id)
 			}
 		} else {
-			sendErr = messenger.SendFile(userID, file)
+			sendErr = sender.SendFile(userID, file)
 		}
 		reader.Close()
 
@@ -603,6 +676,9 @@ func (c *Core) SendCrmFiles(platform, userID, channel, caption, operatorID, auth
 		UpdatedAt:   now,
 		OperatorID:  operatorID,
 	}
+	if target != nil {
+		msg.ReplyTo = entity.NewReplyRef(target)
+	}
 	setTgIDs(&msg, tgIDs)
 
 	if err := c.repo.SaveChatMessage(msg); err != nil {
@@ -632,6 +708,7 @@ func (c *Core) SaveAndBroadcastChatMessage(msg entity.ChatMessage) {
 	if msg.UpdatedAt.IsZero() {
 		msg.UpdatedAt = msg.CreatedAt
 	}
+	c.resolveReplyRef(&msg)
 	if err := c.repo.SaveChatMessage(msg); err != nil {
 		c.log.Error("failed to save chat message",
 			slog.String("platform", msg.Platform),
@@ -657,5 +734,30 @@ func (c *Core) SaveAndBroadcastChatMessage(msg entity.ChatMessage) {
 			Content:   msg.Text,
 			Sender:    msg.Sender,
 		})
+	}
+}
+
+// resolveReplyRef completes the quote of an incoming Telegram reply. The relay fills
+// ReplyTo from Telegram's copy of the target (text, Telegram id); when the target is a
+// stored message of the same chat, the quote is replaced by that message's own snapshot
+// with its CRM id, so the CRM can jump to it. Unknown targets keep Telegram's text and an
+// empty id. A failed lookup only loses the id.
+func (c *Core) resolveReplyRef(msg *entity.ChatMessage) {
+	ref := msg.ReplyTo
+	if ref == nil || ref.ID != "" || ref.TgMessageID == 0 || c.repo == nil {
+		return
+	}
+	target, err := c.repo.GetChatMessageByTgID(msg.Platform, msg.UserID, msg.Channel, ref.TgMessageID)
+	if err != nil {
+		c.log.Warn("failed to resolve reply target",
+			slog.String("platform", msg.Platform),
+			slog.String("user_id", msg.UserID),
+			slog.Int64("tg_message_id", ref.TgMessageID),
+			slog.String("error", err.Error()),
+		)
+		return
+	}
+	if target != nil {
+		msg.ReplyTo = entity.NewReplyRef(target)
 	}
 }

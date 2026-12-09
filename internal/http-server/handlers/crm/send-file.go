@@ -19,7 +19,8 @@ const maxFilesPerRequest = 20
 // Endpoint: POST /api/v1/crm/chats/{platform}/{user_id}/send-file[?channel=]
 // Content-Type: multipart/form-data
 // Fields: files (multiple), caption (optional text), author_name (optional signature,
-// a bold first line of the caption)
+// a bold first line of the caption), reply_to (optional, Telegram chats only: the id of a
+// message of the same chat that the first file quotes)
 // Optional header X-Operator-Id: the CRM operator sending, stored on the message.
 // Returns the stored message (data = ChatMessage with id).
 func SendFile(log *slog.Logger, handler Core) http.HandlerFunc {
@@ -44,6 +45,12 @@ func SendFile(log *slog.Logger, handler Core) http.HandlerFunc {
 
 		caption := r.FormValue("caption")
 		files := r.MultipartForm.File["files"]
+
+		// Refused before the files are stored; a missing target is found by the core.
+		if r.FormValue("reply_to") != "" && !isTelegramChat(platform) {
+			renderKnownError(w, r, entity.ErrReplyNotSupported)
+			return
+		}
 
 		if len(files) == 0 {
 			render.Status(r, http.StatusBadRequest)
@@ -110,7 +117,7 @@ func SendFile(log *slog.Logger, handler Core) http.HandlerFunc {
 			})
 		}
 
-		msg, err := handler.SendCrmFiles(platform, userID, chatChannel(r), caption, operatorID(r), r.FormValue("author_name"), attachments)
+		msg, err := handler.SendCrmFiles(platform, userID, chatChannel(r), caption, operatorID(r), r.FormValue("author_name"), attachments, r.FormValue("reply_to"))
 		if err != nil {
 			if !renderKnownError(w, r, err) {
 				log.Error("failed to send files",

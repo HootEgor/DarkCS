@@ -81,6 +81,12 @@ func (b *UserBot) GetAPI() *tgbotapi.Bot {
 	return b.api
 }
 
+// sentByUs reports whether a Telegram message was written by this bot (a CRM reply or a
+// workflow step), i.e. by our side of the chat.
+func (b *UserBot) sentByUs(msg *tgbotapi.Message) bool {
+	return msg.From != nil && msg.From.Id == b.api.Id
+}
+
 // Start begins polling for updates and handling them.
 func (b *UserBot) Start() error {
 	dispatcher := newDispatcher(b.log)
@@ -277,14 +283,17 @@ func (b *UserBot) handleMessage(bot *tgbotapi.Bot, ctx *ext.Context) error {
 
 	// Save incoming message for CRM
 	if listener := b.chatEngine.GetMessageListener(); listener != nil {
+		// The Telegram id lets the CRM react to the message and match replies to it.
 		listener.SaveAndBroadcastChatMessage(entity.ChatMessage{
-			Platform:  "telegram",
-			UserID:    userID,
-			ChatID:    chatID,
-			Direction: "incoming",
-			Sender:    "user",
-			Text:      text,
-			CreatedAt: time.Now(),
+			Platform:    "telegram",
+			UserID:      userID,
+			ChatID:      chatID,
+			Direction:   "incoming",
+			Sender:      "user",
+			Text:        text,
+			TgMessageID: ctx.EffectiveMessage.MessageId,
+			ReplyTo:     telegramReplyRef(ctx.EffectiveMessage, b.sentByUs),
+			CreatedAt:   time.Now(),
 		})
 
 		// Save Telegram @username
@@ -334,8 +343,23 @@ func (b *UserBot) handleMedia(bot *tgbotapi.Bot, ctx *ext.Context) error {
 	}
 	defer body.Close()
 
-	// Upload to GridFS and save message
-	if err := listener.UploadAndSaveFile("telegram", userID, body, filename, mimeType, size, caption); err != nil {
+	// Upload to GridFS and save message. The core stores the Telegram id and reply quote
+	// too (chatStore); other listeners get the plain call.
+	if store, ok := listener.(chatStore); ok {
+		err = store.UploadAndSaveChatFile(entity.ChatMessage{
+			Platform:    "telegram",
+			UserID:      userID,
+			ChatID:      userID,
+			Direction:   "incoming",
+			Sender:      "user",
+			Text:        caption,
+			TgMessageID: msg.MessageId,
+			ReplyTo:     telegramReplyRef(msg, b.sentByUs),
+		}, body, filename, mimeType, size)
+	} else {
+		err = listener.UploadAndSaveFile("telegram", userID, body, filename, mimeType, size, caption)
+	}
+	if err != nil {
 		b.log.Error("failed to upload and save file",
 			slog.String("user_id", userID),
 			sl.Err(err),
