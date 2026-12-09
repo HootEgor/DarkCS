@@ -43,6 +43,10 @@ type Repository interface {
 	ListBusinessConnections() ([]entity.BusinessConnection, error)
 	UpsertBusinessContact(contact entity.BusinessContact) error
 	GetBusinessContact(userID string) (*entity.BusinessContact, error)
+	GetBusinessContacts(userIDs []string) ([]entity.BusinessContact, error)
+	GetUsersByTelegramIDs(ids []int64) ([]entity.User, error)
+	GetUsersByInstagramIDs(ids []string) ([]entity.User, error)
+	GetUsersByPhones(phones []string) ([]entity.User, error)
 
 	RegisterTelegramGroup(g entity.TelegramGroup) (*entity.TelegramGroup, error)
 	MarkTelegramGroupLeft(chatID int64, at time.Time) error

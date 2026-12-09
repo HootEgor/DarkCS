@@ -47,6 +47,7 @@ func (c *Core) GetActiveChats(username string) ([]entity.ChatSummary, error) {
 
 	channelNames := c.businessChannelNames()
 	groupTitles, topicNames := c.groupNames()
+	users := c.loadChatUsers(summaries)
 
 	for i := range summaries {
 		s := &summaries[i]
@@ -63,8 +64,12 @@ func (c *Core) GetActiveChats(username string) ([]entity.ChatSummary, error) {
 			continue
 		}
 
-		user := c.lookupUserByPlatform(s.Platform, s.UserID)
-		s.UserName, s.MessengerName = c.chatDisplayNames(s.Platform, s.UserID, user)
+		user := users.user(s.Platform, s.UserID)
+		if user != nil && user.UUID == "" {
+			// The single lookup gives the user a uuid, which contactKey needs.
+			user = c.lookupUserByPlatform(s.Platform, s.UserID)
+		}
+		s.UserName, s.MessengerName = c.displayNames(s.Platform, s.UserID, user, users.contact)
 		s.ContactKey = contactKey(s.Platform, s.UserID, user)
 		if s.Channel != "" {
 			s.ChannelName = channelNames[s.Channel]
@@ -134,6 +139,24 @@ func (c *Core) applyMessageUser(msg *entity.ChatMessage, user *entity.User) {
 // chatDisplayNames returns the person's name and messenger handle for the CRM. Telegram
 // Business clients often never registered, so their cached Telegram profile is the fallback.
 func (c *Core) chatDisplayNames(platform, userID string, user *entity.User) (name, messengerName string) {
+	return c.displayNames(platform, userID, user, c.businessContact)
+}
+
+// businessContact returns the cached Telegram profile of a client, or nil.
+func (c *Core) businessContact(userID string) *entity.BusinessContact {
+	if c.repo == nil {
+		return nil
+	}
+	contact, err := c.repo.GetBusinessContact(userID)
+	if err != nil {
+		return nil
+	}
+	return contact
+}
+
+// displayNames is chatDisplayNames with the Business profile read through contactOf, so
+// the chat list can pass the profiles it loaded in one query.
+func (c *Core) displayNames(platform, userID string, user *entity.User, contactOf func(string) *entity.BusinessContact) (name, messengerName string) {
 	if platform == entity.PlatformTelegramGroup {
 		// A group chat is not a person: it is named after the group (authors are per message).
 		return c.groupTitle(userID), ""
@@ -149,8 +172,8 @@ func (c *Core) chatDisplayNames(platform, userID string, user *entity.User) (nam
 			messengerName = user.Phone
 		}
 	}
-	if platform == entity.PlatformTelegramBusiness && (name == "" || messengerName == "") && c.repo != nil {
-		if contact, err := c.repo.GetBusinessContact(userID); err == nil && contact != nil {
+	if platform == entity.PlatformTelegramBusiness && (name == "" || messengerName == "") {
+		if contact := contactOf(userID); contact != nil {
 			if name == "" {
 				name = contact.Name
 			}
