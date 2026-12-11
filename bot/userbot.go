@@ -36,6 +36,8 @@ type userBotAuthService interface {
 // It also relays chats of connected Telegram Business accounts (userbot_business.go) and
 // of approved Telegram groups/forum topics (userbot_group.go) to the CRM, keeping a
 // registry of group members (userbot_group_members.go); those never reach the ChatEngine.
+// Participants' reactions in private and group chats are mirrored for display only
+// (userbot_reactions.go).
 type UserBot struct {
 	log               *slog.Logger
 	api               *tgbotapi.Bot
@@ -45,6 +47,7 @@ type UserBot struct {
 	authService       userBotAuthService
 	business          businessListener            // nil = Telegram Business updates are ignored
 	groups            groupListener               // nil = group messages are dropped
+	reactions         reactionListener            // nil = participant reactions are ignored (userbot_reactions.go)
 	namedTopics       sync.Map                    // "chat:thread" topics whose name was learned (userbot_group.go)
 	updater           atomic.Pointer[ext.Updater] // set by Start, used by Stop
 }
@@ -93,6 +96,8 @@ func (b *UserBot) Start() error {
 	updater := newUpdater(dispatcher, b.log, b.recreateTransport)
 	b.updater.Store(updater)
 
+	// Reaction updates match no other handler; they are registered first all the same.
+	b.addReactionHandlers(dispatcher)
 	// Group handlers go first so group traffic never reaches the private-chat handlers below.
 	b.addGroupHandlers(dispatcher)
 	dispatcher.AddHandler(handlers.NewCommand("start", b.handleStart))

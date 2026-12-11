@@ -244,8 +244,9 @@ func (h *Hub) BroadcastScheduled(eventType string, msg entity.ScheduledMessage) 
 	}
 }
 
-// BroadcastMessageReaction sends the message after our reaction on it was set or removed
-// through the CRM (reactions holds the current one, absent when removed).
+// BroadcastMessageReaction sends the message after a reaction on it changed: ours set or
+// removed through the CRM (reactions), or a chat participant's mirrored from Telegram
+// (participant_reactions, reaction_counts).
 func (h *Hub) BroadcastMessageReaction(msg entity.ChatMessage) {
 	h.broadcast <- &Event{
 		Type: "message_reaction",

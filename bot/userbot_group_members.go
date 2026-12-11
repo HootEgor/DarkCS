@@ -137,6 +137,15 @@ func (b *UserBot) GroupAdmins(chatID int64) ([]entity.TelegramGroupMemberUpdate,
 	return result, nil
 }
 
+// BotIsGroupAdmin reports whether this bot is an administrator of the group (getChatMember).
+func (b *UserBot) BotIsGroupAdmin(chatID int64) (bool, error) {
+	m, err := b.api.GetChatMember(chatID, b.api.Id, nil)
+	if err != nil {
+		return false, err
+	}
+	return isAdminMember(m.MergeChatMember()), nil
+}
+
 // GroupMemberCount returns the number of members of a group (getChatMemberCount).
 func (b *UserBot) GroupMemberCount(chatID int64) (int64, error) {
 	return b.api.GetChatMemberCount(chatID, nil)

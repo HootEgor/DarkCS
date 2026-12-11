@@ -98,6 +98,42 @@ func (c *Core) ReactToCrmMessage(platform, userID, channel, messageID, emoji, op
 	return updated, nil
 }
 
+// Reactions of chat participants arrive from Telegram (bot/userbot_reactions.go): the
+// client in a private chat with the bot, members of groups where the bot is an admin.
+// They are stored apart from our own reactions and only shown in the CRM chat; the
+// repository keeps them out of the change feed the dialog analysis reads.
+
+// SaveParticipantReaction stores one person's current reactions on a relayed message and
+// broadcasts message_reaction with the updated message. Reactions on messages that are
+// not stored (not relayed, or older than the relay) are ignored.
+func (c *Core) SaveParticipantReaction(u entity.ParticipantReactionUpdate) error {
+	updated, err := c.repo.SetParticipantReactions(u)
+	if err != nil {
+		return fmt.Errorf("store reaction on %s/%s message %d: %w", u.Platform, u.UserID, u.TgMessageID, err)
+	}
+	c.broadcastReaction(updated)
+	return nil
+}
+
+// SaveReactionCounts stores the anonymous reaction totals of a relayed message and
+// broadcasts message_reaction; unknown messages are ignored.
+func (c *Core) SaveReactionCounts(platform, userID string, tgMessageID int64, counts []entity.ReactionCount) error {
+	updated, err := c.repo.SetReactionCounts(platform, userID, tgMessageID, counts)
+	if err != nil {
+		return fmt.Errorf("store reaction counts on %s/%s message %d: %w", platform, userID, tgMessageID, err)
+	}
+	c.broadcastReaction(updated)
+	return nil
+}
+
+// broadcastReaction sends message_reaction with the message as the CRM shows it.
+func (c *Core) broadcastReaction(msg *entity.ChatMessage) {
+	if msg == nil || c.wsHub == nil {
+		return
+	}
+	c.wsHub.BroadcastMessageReaction(*c.presentMessage(msg))
+}
+
 // syncBusinessRead marks a Telegram Business chat read for the account up to the newest
 // incoming message the CRM receipt (readAt) covers; Telegram marks everything before it
 // read too. Runs in the background after a read receipt: failures (connection disabled

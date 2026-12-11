@@ -31,6 +31,9 @@ func (m *MongoDB) RegisterTelegramGroup(g entity.TelegramGroup) (*entity.Telegra
 	if g.Username != "" {
 		set = append(set, bson.E{Key: "username", Value: g.Username})
 	}
+	if g.BotIsAdmin != nil {
+		set = append(set, bson.E{Key: "bot_is_admin", Value: *g.BotIsAdmin})
+	}
 	setOnInsert := bson.D{
 		{"status", g.Status},
 		{"added_by_id", g.AddedByID},
@@ -61,6 +64,11 @@ func (m *MongoDB) RegisterTelegramGroup(g entity.TelegramGroup) (*entity.Telegra
 		return nil, fmt.Errorf("mongodb reset left telegram group: %w", err)
 	}
 	return m.GetTelegramGroup(g.ChatID)
+}
+
+// SetTelegramGroupBotAdmin records whether the bot is an administrator of the group.
+func (m *MongoDB) SetTelegramGroupBotAdmin(chatID int64, isAdmin bool) error {
+	return m.updateTelegramGroup(chatID, bson.D{{"bot_is_admin", isAdmin}})
 }
 
 // updateTelegramGroup sets the given fields of a group (no upsert).

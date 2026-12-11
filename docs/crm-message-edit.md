@@ -295,8 +295,8 @@ sent twice).
 - `telegram_business` → 409 `reaction_business_unavailable`: the Bot API method
   `setMessageReaction` has no `business_connection_id`, so the bot cannot react as the
   business account.
-- One reaction from our side per message: a new one replaces the previous one. Client
-  reactions are not mirrored.
+- One reaction from our side per message: a new one replaces the previous one.
+  Participants' reactions are mirrored separately (see below).
 
 Response: `data` = the updated `ChatMessage`, which gains `reactions` (absent when none):
 
@@ -317,6 +317,36 @@ Response: `data` = the updated `ChatMessage`, which gains `reactions` (absent wh
 | 422 | `reaction_not_allowed` | manager, bot or other outgoing message |
 | 422 | `reaction_not_supported` | Instagram / WhatsApp chat |
 
+### Participants' reactions (read-only)
+
+Reactions the client (private chat with the bot) or group members put on any message, ours
+included, are mirrored from Telegram into two more fields of `ChatMessage` (absent when
+none). `reactions` keeps its meaning (our side only), so older CRM builds are unaffected.
+
+```json
+"participant_reactions": [
+  {"type": "emoji", "emoji": "👍", "user_id": 7, "author_name": "Олена К", "author_username": "olena", "at": "2026-12-11T10:00:00Z"},
+  {"type": "custom_emoji", "custom_emoji_id": "5368324170671202286", "user_id": 7, "author_name": "Олена К", "at": "2026-12-11T10:00:00Z"},
+  {"type": "emoji", "emoji": "🔥", "actor_chat_id": -100500, "author_name": "<group title>", "at": "2026-12-11T10:01:00Z"}
+],
+"reaction_counts": [{"type": "emoji", "emoji": "🔥", "count": 3}]
+```
+
+- One entry per reaction per person; a person may have several (Telegram Premium). A
+  change replaces that person's whole set, removing all deletes their entries.
+- `type`: `emoji`, `custom_emoji` (no glyph available to a bot, only the id) or `paid`
+  (Telegram Stars). `actor_chat_id` instead of `user_id` = anonymous admin reacting as
+  the group.
+- `reaction_counts`: totals of anonymous reactions (Telegram's `message_reaction_count`).
+- Sources: private chats with the bot; groups **only where the bot is an administrator**
+  (Telegram's rule). Telegram Business chats: the Bot API has no reaction updates, so
+  nothing is shown there. The group's `bot_is_admin` (`GET /crm/groups`) tells which
+  groups can deliver reactions; absent = not checked yet.
+- Changes arrive as the `message_reaction` WebSocket event (full message).
+- **Not in the change feed.** These updates do not move `updated_at`, so
+  `GET /crm/messages` (the dialog-analysis intake) never re-delivers a message because of
+  a reaction.
+
 ## Read sync for Telegram Business
 
 Nothing changes for the CRM: when a manager marks a `telegram_business` chat read (WS
@@ -335,7 +365,7 @@ Envelope as for all events: `{"type": "...", "data": ...}`.
 | `scheduled_created` | `ScheduledMessage` just created |
 | `scheduled_updated` | `ScheduledMessage` after an edit, or after a failed send (`status: "failed"`, `error`) |
 | `scheduled_deleted` | `ScheduledMessage` canceled (`status: "canceled"`) or sent (`status: "sent"`, `sent_message_id`; the `new_message` of the chat message comes first) |
-| `message_reaction` | full `ChatMessage` after our reaction was set or removed; replace the message with the same `id` |
+| `message_reaction` | full `ChatMessage` after a reaction changed (ours, a participant's or the anonymous totals); replace the message with the same `id` |
 
 `new_message`, `message_edited`, `message_deleted` now carry `reply_to` / `reactions`
 when present.

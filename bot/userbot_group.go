@@ -138,6 +138,11 @@ func isActiveMember(m tgbotapi.MergedChatMember) bool {
 	return false
 }
 
+// isAdminMember reports whether the bot is an administrator (or, in theory, the owner).
+func isAdminMember(m tgbotapi.MergedChatMember) bool {
+	return m.Status == "administrator" || m.Status == "creator"
+}
+
 // canPost reports whether the bot may send messages in the group. Chat-wide permissions
 // are not checked; a failed send surfaces as an error in the CRM.
 func canPost(m tgbotapi.MergedChatMember) bool {
@@ -157,6 +162,8 @@ func (b *UserBot) registerGroup(chat tgbotapi.Chat, addedBy *tgbotapi.User, memb
 		IsForum:  chat.IsForum,
 		CanPost:  canPost(member),
 	}
+	isAdmin := isAdminMember(member)
+	g.BotIsAdmin = &isAdmin
 	if addedBy != nil {
 		g.AddedByID = addedBy.Id
 		g.AddedByName = userDisplayName(addedBy)

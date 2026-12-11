@@ -29,12 +29,16 @@ const GeneralTopicID int64 = 1
 // TelegramGroup is a Telegram group or supergroup the user bot was added to. It is keyed
 // by ChatID; a group upgraded to a supergroup gets a new id and is migrated.
 type TelegramGroup struct {
-	ChatID      int64      `json:"chat_id" bson:"chat_id"`
-	Title       string     `json:"title" bson:"title"`
-	Username    string     `json:"username,omitempty" bson:"username,omitempty"`
-	IsForum     bool       `json:"is_forum" bson:"is_forum"`
-	Status      string     `json:"status" bson:"status"`
-	CanPost     bool       `json:"can_post" bson:"can_post"`
+	ChatID   int64  `json:"chat_id" bson:"chat_id"`
+	Title    string `json:"title" bson:"title"`
+	Username string `json:"username,omitempty" bson:"username,omitempty"`
+	IsForum  bool   `json:"is_forum" bson:"is_forum"`
+	Status   string `json:"status" bson:"status"`
+	CanPost  bool   `json:"can_post" bson:"can_post"`
+	// BotIsAdmin says whether the bot is an administrator of the group; nil until known.
+	// Telegram sends members' reactions (and chat_member updates) only to admin bots, so
+	// the CRM can explain why a group shows no reactions.
+	BotIsAdmin  *bool      `json:"bot_is_admin,omitempty" bson:"bot_is_admin,omitempty"`
 	AddedByID   int64      `json:"added_by_id,omitempty" bson:"added_by_id,omitempty"`
 	AddedByName string     `json:"added_by_name,omitempty" bson:"added_by_name,omitempty"`
 	ReviewedBy  string     `json:"reviewed_by,omitempty" bson:"reviewed_by,omitempty"`

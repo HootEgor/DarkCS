@@ -11,6 +11,7 @@ import (
 
 	"DarkCS/entity"
 	"DarkCS/internal/lib/fileurl"
+	"DarkCS/internal/lib/safego"
 	"DarkCS/internal/lib/sl"
 )
 
@@ -121,7 +122,70 @@ func (c *Core) syncGroupMembers(g *entity.TelegramGroup) (*entity.TelegramGroup,
 	if err := c.repo.SyncGroupAdmins(g.ChatID, admins, count, now); err != nil {
 		return nil, err
 	}
+	c.refreshBotAdmin(g)
 	return c.repo.GetTelegramGroup(g.ChatID)
+}
+
+// botAdminChecker asks Telegram whether the bot is a group's admin; implemented by
+// bot.UserBot, optional on a GroupInspector.
+type botAdminChecker interface {
+	BotIsGroupAdmin(chatID int64) (bool, error)
+}
+
+// refreshBotAdmin stores whether the bot is the group's admin (needed for participant
+// reactions) and reports whether the check succeeded. Failures are only logged.
+func (c *Core) refreshBotAdmin(g *entity.TelegramGroup) (isAdmin, ok bool) {
+	checker, has := c.groupInspector.(botAdminChecker)
+	if !has {
+		return false, false
+	}
+	isAdmin, err := checker.BotIsGroupAdmin(g.ChatID)
+	if err != nil {
+		c.log.Warn("failed to check bot admin rights", slog.Int64("chat_id", g.ChatID), sl.Err(err))
+		return false, false
+	}
+	if g.BotIsAdmin == nil || *g.BotIsAdmin != isAdmin {
+		if err := c.repo.SetTelegramGroupBotAdmin(g.ChatID, isAdmin); err != nil {
+			c.log.Warn("failed to store bot admin rights", slog.Int64("chat_id", g.ChatID), sl.Err(err))
+			return isAdmin, true
+		}
+		c.broadcastGroupByID(g.ChatID)
+	}
+	return isAdmin, true
+}
+
+// StartGroupBotAdminCheck checks in the background, once at startup, whether the bot is an
+// admin of every approved group, so groups registered before the bot_is_admin field get it
+// without waiting for a member-list sync. Only the totals are logged (no group names).
+func (c *Core) StartGroupBotAdminCheck() {
+	if c.groupInspector == nil || c.repo == nil {
+		return
+	}
+	safego.Go(c.log, "group bot admin check", func() {
+		groups, err := c.repo.ListTelegramGroups(entity.GroupStatusApproved)
+		if err != nil {
+			c.log.Error("group bot admin check: list groups", sl.Err(err))
+			return
+		}
+		admin, notAdmin, unknown := 0, 0, 0
+		for i := range groups {
+			isAdmin, ok := c.refreshBotAdmin(&groups[i])
+			switch {
+			case !ok:
+				unknown++
+			case isAdmin:
+				admin++
+			default:
+				notAdmin++
+			}
+		}
+		c.log.Info("group bot admin check: participant reactions arrive only where the bot is admin",
+			slog.Int("approved_groups", len(groups)),
+			slog.Int("bot_admin", admin),
+			slog.Int("bot_not_admin", notAdmin),
+			slog.Int("unknown", unknown),
+		)
+	})
 }
 
 // GetGroupMember returns a member's profile: the stored member refreshed from Telegram

@@ -64,6 +64,7 @@ type Repository interface {
 	MigrateTelegramGroup(oldChatID, newChatID int64) error
 	UpsertGroupMember(u entity.TelegramGroupMemberUpdate) error
 	SyncGroupAdmins(chatID int64, admins []entity.TelegramGroupMemberUpdate, memberCount int64, at time.Time) error
+	SetTelegramGroupBotAdmin(chatID int64, isAdmin bool) error
 	ListGroupMembers(chatID int64, includeLeft bool) ([]entity.TelegramGroupMember, error)
 	GetGroupMember(chatID, userID int64) (*entity.TelegramGroupMember, error)
 	SetGroupMemberPhoto(chatID, userID int64, fileID primitive.ObjectID, uniqueID string, checkedAt time.Time) error
@@ -76,6 +77,8 @@ type Repository interface {
 	EditCrmChatMessage(id primitive.ObjectID, text string, mentions []entity.Mention, operatorID string, editedAt time.Time) (*entity.ChatMessage, error)
 	MarkChatMessageDeleted(id primitive.ObjectID, operatorID string, deletedAt time.Time) (*entity.ChatMessage, error)
 	SetChatMessageReactions(id primitive.ObjectID, reactions []entity.Reaction) (*entity.ChatMessage, error)
+	SetParticipantReactions(u entity.ParticipantReactionUpdate) (*entity.ChatMessage, error)
+	SetReactionCounts(platform, userID string, tgMessageID int64, counts []entity.ReactionCount) (*entity.ChatMessage, error)
 	LatestIncomingTgMessageID(platform, userID, channel string, before time.Time) (int64, error)
 
 	InsertScheduledMessage(msg entity.ScheduledMessage) error

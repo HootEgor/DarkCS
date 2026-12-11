@@ -254,11 +254,13 @@ func main() {
 		})
 		// Telegram groups: relay approved groups (each forum topic a chat) and let managers reply as the bot.
 		userBot.SetGroupListener(handler)
+		userBot.SetReactionListener(handler) // participant reactions, display-only in the CRM chat
 		handler.SetGroupMessengerFactory(func(threadID int64) chat.Messenger {
 			return tgmessenger.NewGroupMessenger(userBot.GetAPI(), threadID)
 		})
 		handler.SetGroupLeaver(userBot)
 		handler.SetGroupInspector(userBot) // member list: admins, count, profile photos
+		handler.StartGroupBotAdminCheck()  // logs how many approved groups lack bot admin rights (reactions need them)
 		go func() {
 			defer safego.Recover(lg, "user telegram bot")
 			if err := userBot.Start(); err != nil {

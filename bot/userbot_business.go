@@ -39,6 +39,8 @@ var allowedUpdates = []string{
 	"business_message",
 	"edited_business_message",
 	"deleted_business_messages",
+	"message_reaction",       // participant reactions: private chats, groups where the bot is admin (userbot_reactions.go)
+	"message_reaction_count", // anonymous reaction totals
 }
 
 // chatStore stores relayed (human-only) chat messages for the CRM; implemented by core.Core.

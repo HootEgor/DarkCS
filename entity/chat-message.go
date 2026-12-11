@@ -82,11 +82,19 @@ type ChatMessage struct {
 	ReplyTo *ReplyRef `json:"reply_to,omitempty" bson:"reply_to,omitempty"`
 	// Reactions are the reactions our side put on the message through the CRM (incoming
 	// bot and group messages only). Telegram lets a bot set one reaction per message, so
-	// there is at most one entry; reactions of the client are not mirrored.
-	Reactions     []Reaction `json:"reactions,omitempty" bson:"reactions,omitempty"`
-	UserName      string     `json:"user_name,omitempty" bson:"-"`
-	MessengerName string     `json:"messenger_name,omitempty" bson:"-"`
-	ContactKey    string     `json:"contact_key,omitempty" bson:"-"`
+	// there is at most one entry.
+	Reactions []Reaction `json:"reactions,omitempty" bson:"reactions,omitempty"`
+	// ParticipantReactions are the reactions chat participants (the client, group members)
+	// put on the message in Telegram, one entry per reaction per person; ReactionCounts are
+	// the totals Telegram reports for anonymous reactions. Both are display-only: they
+	// never move updated_at, so the change feed (GET /crm/messages) and the dialog
+	// analysis fed from it do not see them. Kept apart from Reactions so CRM builds that
+	// read reactions[0] as the manager's own reaction keep working.
+	ParticipantReactions []ParticipantReaction `json:"participant_reactions,omitempty" bson:"participant_reactions,omitempty"`
+	ReactionCounts       []ReactionCount       `json:"reaction_counts,omitempty" bson:"reaction_counts,omitempty"`
+	UserName             string                `json:"user_name,omitempty" bson:"-"`
+	MessengerName        string                `json:"messenger_name,omitempty" bson:"-"`
+	ContactKey           string                `json:"contact_key,omitempty" bson:"-"`
 	// UserPhone is the phone a registered user shared with the bot; filled only on the
 	// incremental feed (GET /crm/messages), where consumers match people by it.
 	UserPhone string `json:"user_phone,omitempty" bson:"-"`
@@ -147,6 +155,53 @@ type Reaction struct {
 	OperatorID string    `json:"operator_id,omitempty" bson:"operator_id,omitempty"`
 	AuthorName string    `json:"author_name,omitempty" bson:"author_name,omitempty"`
 	At         time.Time `json:"at" bson:"at"`
+}
+
+// Telegram reaction types (ReactionType.type).
+const (
+	ReactionTypeEmoji       = "emoji"
+	ReactionTypeCustomEmoji = "custom_emoji"
+	ReactionTypePaid        = "paid"
+)
+
+// ParticipantReaction is one reaction a chat participant put on a message in Telegram
+// (message_reaction update). The reactor is UserID, or ActorChatID when they reacted
+// anonymously on behalf of a chat; AuthorName is their display name (the chat title for
+// an actor chat). Emoji is set for type "emoji", CustomEmojiID for "custom_emoji", "paid"
+// (a Telegram Stars reaction) has neither.
+type ParticipantReaction struct {
+	Type           string    `json:"type" bson:"type"`
+	Emoji          string    `json:"emoji,omitempty" bson:"emoji,omitempty"`
+	CustomEmojiID  string    `json:"custom_emoji_id,omitempty" bson:"custom_emoji_id,omitempty"`
+	UserID         int64     `json:"user_id,omitempty" bson:"user_id,omitempty"`
+	ActorChatID    int64     `json:"actor_chat_id,omitempty" bson:"actor_chat_id,omitempty"`
+	AuthorName     string    `json:"author_name,omitempty" bson:"author_name,omitempty"`
+	AuthorUsername string    `json:"author_username,omitempty" bson:"author_username,omitempty"`
+	At             time.Time `json:"at" bson:"at"`
+}
+
+// ReactionCount is the total of one anonymous reaction on a message
+// (message_reaction_count update), fields as in ParticipantReaction.
+type ReactionCount struct {
+	Type          string `json:"type" bson:"type"`
+	Emoji         string `json:"emoji,omitempty" bson:"emoji,omitempty"`
+	CustomEmojiID string `json:"custom_emoji_id,omitempty" bson:"custom_emoji_id,omitempty"`
+	Count         int64  `json:"count" bson:"count"`
+}
+
+// ParticipantReactionUpdate is one person's full set of reactions on a message after a
+// change (Telegram sends the whole new list: empty = all removed). The message is found
+// by Platform, UserID (the chat id) and TgMessageID.
+type ParticipantReactionUpdate struct {
+	Platform       string
+	UserID         string
+	TgMessageID    int64
+	ActorUserID    int64
+	ActorChatID    int64
+	AuthorName     string
+	AuthorUsername string
+	Reactions      []ParticipantReaction
+	At             time.Time
 }
 
 // ChatKey returns the unique "platform:user_id[:channel]" key of a chat. Legacy chats
